@@ -102,28 +102,42 @@ export async function getStoredHandle() {
 export async function clearStoredHandle() {
   try {
     const db = await openVfsDb();
-    if (!db) return;
+    if (!db) {
+      return typeof indexedDB === "undefined";
+    }
     return new Promise((resolve) => {
-      const tx = db.transaction(STORE_NAME, "readwrite");
-      const store = tx.objectStore(STORE_NAME);
-      store.delete(ROOT_KEY);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
+      try {
+        const tx = db.transaction(STORE_NAME, "readwrite");
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.delete(ROOT_KEY);
+        req.onsuccess = () => resolve(true);
+        req.onerror = () => resolve(false);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = (e) => {
+          if (e && typeof e.preventDefault === "function") e.preventDefault();
+          resolve(false);
+        };
+        tx.onabort = () => resolve(false);
+      } catch (err) {
+        resolve(false);
+      }
     });
-  } catch (e) {}
+  } catch (e) {
+    return false;
+  }
 }
 
 /**
  * Validates repository identity:
- * 1. Checks if .repo-id exists in root and contains signature 'pr-win11-vfs-token'
- * 2. Fallback: verifies at least two of ["1st-Year", "2nd-Year", "3rd-Year"] exist
+ * 1. Primary: Checks if .repo-id exists in root and contains static marker 'pr-win11-vfs-token' (repository-marker validation, non-cryptographic)
+ * 2. Structural Fallback: Verifies at least two of ["1st-Year", "2nd-Year", "3rd-Year"] exist (structure-only check)
  */
 export async function validateRepositoryHandle(dirHandle) {
   if (!dirHandle) {
     throw new Error("Invalid directory handle.");
   }
 
-  // 1. Primary verification: .repo-id verification marker
+  // 1. Primary verification: static .repo-id marker token (non-cryptographic)
   try {
     const repoFileHandle = await dirHandle.getFileHandle(".repo-id");
     const file = await repoFileHandle.getFile();
@@ -162,6 +176,7 @@ export async function validateRepositoryHandle(dirHandle) {
  * Updates status bar badge (#localVfsBadge)
  */
 export function updateLocalVfsBadge(isMounted, repoName = "Programming-Related") {
+  if (typeof document === "undefined") return;
   const badge = document.getElementById("localVfsBadge");
   if (!badge) return;
 
@@ -183,50 +198,78 @@ export function updateLocalVfsBadge(isMounted, repoName = "Programming-Related")
 export async function mountLocalDirectory(customHandle = null) {
   let dirHandle = customHandle;
   if (!dirHandle) {
-    if (typeof window.showDirectoryPicker !== "function") {
-      throw new Error("File System Access API is not supported in this browser.");
+    if (typeof window === "undefined" || typeof window.showDirectoryPicker !== "function") {
+      throw new Error("File System Access API is not supported in this browser or context.");
     }
     dirHandle = await window.showDirectoryPicker({ mode: "read" });
   }
 
   const validation = await validateRepositoryHandle(dirHandle);
-  window.__localVfsHandle = dirHandle;
+  if (typeof window !== "undefined") {
+    window.__localVfsHandle = dirHandle;
+  }
+  let persisted = false;
   try {
-    await saveStoredHandle(dirHandle);
-  } catch (e) {}
+    persisted = await saveStoredHandle(dirHandle);
+  } catch (e) {
+    persisted = false;
+  }
   updateLocalVfsBadge(true, validation.repository);
 
   return {
     handle: dirHandle,
-    repository: validation.repository
+    repository: validation.repository,
+    persisted: !!persisted
   };
 }
 
 /**
  * Safely detaches the local filesystem directory handle, clears persistent IndexedDB records,
- * and updates the status ribbon badge to disconnected.
- * @returns {Promise<{success: boolean, message: string}>}
+ * closes active grep UI safely, and updates the status ribbon badge to disconnected.
+ * Safe to call repeatedly. Returns success only if persistent cleanup is confirmed.
+ * @returns {Promise<{success: boolean, persistentCleared: boolean, memoryCleared: boolean, message: string}>}
  */
 export async function unmountLocalDirectory() {
-  if (!window.__localVfsHandle) {
-    return { success: false, message: "Local VFS is not currently mounted." };
+  const hadMemoryHandle = typeof window !== "undefined" && !!window.__localVfsHandle;
+  if (typeof window !== "undefined") {
+    window.__localVfsHandle = null;
   }
 
-  window.__localVfsHandle = null;
-
   // Purge handle from IndexedDB
+  let clearedDb = false;
   try {
-    await clearStoredHandle();
+    clearedDb = await clearStoredHandle();
   } catch (err) {
     console.warn("Failed to clear local VFS from IndexedDB:", err);
+    clearedDb = false;
   }
 
   // Reset status bar badge to disconnected
   updateLocalVfsBadge(false);
 
+  // Safely close any active grep UI in the terminal
+  if (typeof window !== "undefined" && window.__pwshTerminal) {
+    try {
+      if (typeof window.__pwshTerminal.closeGrepResults === "function") {
+        window.__pwshTerminal.closeGrepResults();
+      }
+      if (typeof window.__pwshTerminal.hideGrepWarning === "function") {
+        window.__pwshTerminal.hideGrepWarning();
+      }
+    } catch (e) {}
+  }
+
+  const isClean = !!clearedDb;
+
   return {
-    success: true,
-    message: "Local VFS directory unmounted successfully."
+    success: isClean,
+    persistentCleared: isClean,
+    memoryCleared: true,
+    message: isClean
+      ? (hadMemoryHandle
+          ? "Local VFS directory unmounted successfully (session and persistent records cleared)."
+          : "Local VFS handle cleared. System is disconnected.")
+      : "Local VFS detached from active session, but persistent storage cleanup failed."
   };
 }
 
@@ -235,15 +278,21 @@ export async function unmountLocalDirectory() {
  */
 export async function initLocalVfs() {
   try {
-    const handle = await getStoredHandle();
+    const handle = await (typeof window !== "undefined" && window.localVfs && window.localVfs.getStoredHandle
+      ? window.localVfs.getStoredHandle()
+      : getStoredHandle());
     if (handle) {
       let perm = "prompt";
       if (typeof handle.queryPermission === "function") {
         perm = await handle.queryPermission({ mode: "read" });
+      } else {
+        perm = "granted";
       }
       if (perm === "granted") {
         const validation = await validateRepositoryHandle(handle);
-        window.__localVfsHandle = handle;
+        if (typeof window !== "undefined") {
+          window.__localVfsHandle = handle;
+        }
         updateLocalVfsBadge(true, validation.repository);
         return handle;
       }
@@ -371,6 +420,8 @@ if (typeof window !== "undefined") {
     unmountLocalDirectory,
     initLocalVfs,
     updateLocalVfsBadge,
+    saveStoredHandle,
+    getStoredHandle,
     clearStoredHandle,
     ALLOWED_EXTENSIONS
   };

@@ -43,20 +43,32 @@
           </div>
         </div>
 
-        <!-- In-File Grep '$' Token Warning Box -->
-        <div id="grepWarningBox" class="grep-warning-box" style="display: none;" role="alert"></div>
+        <!-- Unified Terminal Assistant Panel (Path Search, Commands, Local Content Search) -->
+        <div id="unifiedAssistantPanel" class="terminal-assistant-panel" style="display: none;" role="region" aria-label="Terminal Assistant">
+          <div class="assistant-header" id="assistantHeader">
+            <span class="assistant-tag" id="assistantTag">ASSISTANT</span>
+            <span class="assistant-summary" id="assistantSummary"></span>
+          </div>
+          <div class="assistant-content" id="assistantContent">
+            <!-- Suggestion dropdown for @ file search and / slash commands -->
+            <div id="suggestionBox" class="suggestion-box" style="display: none;" role="listbox" aria-label="Search suggestions"></div>
 
-        <!-- Suggestion dropdown for @ file search and / slash commands (4-line compact frame) -->
-        <div id="suggestionBox" class="suggestion-box" style="display: none;" role="listbox" aria-label="Search suggestions"></div>
+            <!-- In-File Grep '$' Guidance Notice -->
+            <div id="grepWarningBox" class="grep-warning-box" style="display: none;" role="alert"></div>
+
+            <!-- In-File Grep Results Viewport -->
+            <div id="grepResultsBox" class="grep-results-viewport" style="display: none;" role="region" aria-label="Grep Search Results"></div>
+
+            <!-- Grep Context Action Box -->
+            <div id="grepActionBox" class="grep-action-box" style="display: none;" role="dialog" aria-label="Grep Context Actions"></div>
+          </div>
+          <div class="assistant-footer" id="assistantFooter">
+            <span class="assistant-hints" id="assistantHints"></span>
+          </div>
+        </div>
 
         <!-- Interactive actions modal panel -->
         <div id="actionBox" class="action-box" style="display: none;" role="dialog" aria-label="Interactive Action Options"></div>
-
-        <!-- In-File Grep Results Viewport -->
-        <div id="grepResultsBox" class="grep-results-viewport" style="display: none;" role="region" aria-label="Grep Search Results"></div>
-
-        <!-- Grep Context Action Box -->
-        <div id="grepActionBox" class="grep-action-box" style="display: none;" role="dialog" aria-label="Grep Context Actions"></div>
       </div>
     </div>
 

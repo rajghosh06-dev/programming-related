@@ -192,6 +192,121 @@ body.has-maximized {
   z-index: -1;
 }
 
+/* ====================================================================
+   Unified Terminal Assistant Panel Architecture (Phase 3)
+   Shared container for Path Search (@), Commands (/), and Grep ($)
+   ==================================================================== */
+
+.terminal-assistant-panel {
+  margin-top: 8px;
+  background: #141820;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+  z-index: 25;
+  animation: fadeIn 0.12s ease-out;
+  font-family: var(--font-mono);
+}
+
+.assistant-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: #181d26;
+  border-bottom: 1px solid #282f3a;
+  font-size: 11px;
+}
+
+.assistant-tag {
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: rgba(56, 132, 255, 0.15);
+  color: #58a6ff;
+  border: 1px solid rgba(88, 166, 255, 0.3);
+}
+
+.assistant-summary {
+  color: #8b949e;
+  font-size: 11px;
+}
+
+.assistant-content {
+  position: relative;
+  max-height: 156px; /* Approximately 4 visible rows (38px * 4 = 152px) */
+  overflow-y: auto;
+  overflow-x: hidden;
+  background: #0f141c;
+}
+
+.assistant-footer {
+  padding: 5px 12px;
+  background: #161b24;
+  border-top: 1px solid #21262d;
+  font-size: 11px;
+  color: #7d8590;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.assistant-footer .key-hint {
+  color: #e6edf3;
+  font-weight: 600;
+}
+
+/* Embedded child panels inside Unified Assistant Panel */
+.terminal-assistant-panel .suggestion-box,
+.terminal-assistant-panel .grep-results-viewport {
+  margin-top: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  max-height: none;
+  overflow: visible;
+}
+
+.terminal-assistant-panel .grep-warning-box {
+  margin-top: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: #c9d1d9;
+  padding: 12px 14px;
+}
+
+.terminal-assistant-panel .grep-warning-box .clone-cmd {
+  color: #58a6ff;
+  background: #1c2128;
+  border: 1px solid #30363d;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-family: inherit;
+  user-select: all;
+}
+
+.terminal-assistant-panel .grep-warning-box .grep-actions {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #8b949e;
+}
+
+.terminal-assistant-panel .grep-action-box {
+  margin-top: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 12px 14px;
+}
+
 /* Compact 4-Line Scrollable Suggestions Frame (38px * 4 = 152px) */
 .suggestion-box {
   background: #181818;

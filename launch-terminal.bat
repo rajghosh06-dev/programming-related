@@ -84,13 +84,21 @@ set "HOST_PS1=%GUID_DIR%\launch_host.ps1"
     echo       $full = [System.IO.Path]::GetFullPath((Join-Path $RootFull $rel^)^)
     echo       if (-not ($full.Equals($RootFull, [StringComparison]::OrdinalIgnoreCase^) -or $full.StartsWith($RootFull + '\', [StringComparison]::OrdinalIgnoreCase^)^)^) { $res.StatusCode = 403; continue }
     echo       if (-not (Test-Path -LiteralPath $full -PathType Leaf^)^) { $res.StatusCode = 404; continue }
-    echo       $item = Get-Item -LiteralPath $full -Force
-    echo       if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint^) { $res.StatusCode = 403; continue }
+    echo       $cur = $RootFull; $rpHit = $false
+    echo       foreach ($seg in ($rel -split '\\'^)^) {
+    echo         if (-not $seg^) { continue }
+    echo         $cur = Join-Path $cur $seg
+    echo         $ci = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
+    echo         if (-not $ci -or ($ci.Attributes -band [IO.FileAttributes]::ReparsePoint^)^) { $rpHit = $true; break }
+    echo       }
+    echo       if ($rpHit^) { $res.StatusCode = 403; continue }
     echo       $ext = [System.IO.Path]::GetExtension($full^).ToLowerInvariant(^)
     echo       $res.ContentType = if ($mime.ContainsKey($ext^)^) { $mime[$ext] } else { 'application/octet-stream' }
-    echo       $bytes = [System.IO.File]::ReadAllBytes($full^)
-    echo       $res.ContentLength64 = $bytes.Length
-    echo       if ($req.HttpMethod -ne 'HEAD'^) { $res.OutputStream.Write($bytes, 0, $bytes.Length^) }
+    echo       $fs = [System.IO.File]::Open($full, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read^)
+    echo       try {
+    echo         $res.ContentLength64 = $fs.Length
+    echo         if ($req.HttpMethod -ne 'HEAD'^) { $fs.CopyTo($res.OutputStream^) }
+    echo       } finally { $fs.Dispose(^) }
     echo     } catch { $res.StatusCode = 500 } finally { $res.Close(^) }
     echo   }
     echo } finally { $listener.Stop(^); $listener.Close(^) }

@@ -3408,7 +3408,16 @@ set "PS1=%GUID_DIR%\install_wt.ps1"
   echo     Log "[*] Updating Microsoft.WindowsTerminal ($($existing.Version^)^) via WinGet..."
   echo     ^& $wg.Source upgrade --id Microsoft.WindowsTerminal --exact --accept-source-agreements --accept-package-agreements
   echo     if ($LASTEXITCODE -eq 0^) { Log "SUCCESS_UPDATED"; exit 0 }
-  echo     if ($LASTEXITCODE -eq -1978335189^) { Log "SUCCESS_ALREADY_CURRENT"; exit 0 }
+  echo     if ($LASTEXITCODE -eq -1978335189^) {
+  echo       $postPkg = Get-AppxPackage -Name "Microsoft.WindowsTerminal" -ErrorAction SilentlyContinue
+  echo       $parsedVer = $null
+  echo       if ($postPkg -and $postPkg.Name -eq "Microsoft.WindowsTerminal" -and [version]::TryParse($postPkg.Version, [ref]$parsedVer^)^) {
+  echo         Log "Installed Windows Terminal package verified ($($postPkg.Version^)^); WinGet reports no applicable update."
+  echo         exit 0
+  echo       }
+  echo       Log "[!] VERIFICATION_FAILURE: WinGet reported no applicable update, but Windows Terminal package could not be verified."
+  echo       exit 7
+  echo     }
   echo     Log "[!] WinGet upgrade returned exit code $LASTEXITCODE (not claiming up-to-date^)."
   echo   } else {
   echo     Log "[*] Installing Microsoft.WindowsTerminal via WinGet..."
@@ -3471,9 +3480,9 @@ set "PS1=%GUID_DIR%\install_pwsh.ps1"
   echo   if (-not $zipAsset -or -not $hashAsset^) { Log "[!] Required ZIP or hashes.sha256 asset missing."; exit 4 }
   echo   $hashFile = Join-Path $PSScriptRoot "hashes.sha256"
   echo   Invoke-WebRequest -Uri $hashAsset.browser_download_url -OutFile $hashFile -UseBasicParsing -TimeoutSec 30
-  echo   $matches = @(Get-Content -LiteralPath $hashFile ^| Where-Object { $_ -match ("^([0-9a-fA-F]{64})\s+\*?" + [regex]::Escape($zipAsset.name^) + "$") }^)
-  echo   if ($matches.Count -ne 1^) { Log "[!] INTEGRITY_FAILURE: Expected 1 hash entry for $($zipAsset.name^), found $($matches.Count^)."; exit 5 }
-  echo   $expectedHash = ($matches[0] -split "\s+"^)[0].ToUpperInvariant(^)
+  echo   $checksumEntries = @(Get-Content -LiteralPath $hashFile ^| Where-Object { $_ -match ("^([0-9a-fA-F]{64})\\s+\\*?" + [regex]::Escape($zipAsset.name^) + "$") }^)
+  echo   if ($checksumEntries.Count -ne 1^) { Log "[!] INTEGRITY_FAILURE: Expected 1 hash entry for $($zipAsset.name^), found $($checksumEntries.Count^)."; exit 5 }
+  echo   $expectedHash = ($checksumEntries[0] -split "\\s+"^)[0].ToUpperInvariant(^)
   echo   $partZip = Join-Path $PSScriptRoot ($zipAsset.name + ".part"^)
   echo   $finalZip = Join-Path $PSScriptRoot $zipAsset.name
   echo   Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $partZip -UseBasicParsing -TimeoutSec 120

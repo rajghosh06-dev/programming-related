@@ -1,196 +1,89 @@
 @echo off
-setlocal enabledelayedexpansion
-title Windows 11 Terminal - Standalone Launcher
+setlocal EnableExtensions
+title Programming-Related Local Launcher
 cd /d "%~dp0"
 
-echo ====================================================================
-echo   [WIN] Windows 11 Terminal (PowerShell 7.6.9) Local Launcher
-echo   Repository: rajghosh06-dev/Programming-Related
-echo ====================================================================
-echo.
-
-:: Windows Version Detection
-set WIN_VER=Windows 10
-for /f "tokens=3" %%i in ('reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion" /v CurrentBuildNumber 2^>nul') do (
-    if %%i geq 22000 (
-        set WIN_VER=Windows 11
-    )
-)
-echo [INFO] Detected OS: %WIN_VER%
-
-:: Windows Terminal [wt.exe] Verification & Auto-Baselining
-where wt.exe >nul 2>&1
-if errorlevel 1 (
-    echo [INFO] Windows Terminal not found. Checking winget...
-    where winget.exe >nul 2>&1
-    if not errorlevel 1 (
-        echo [*] Installing Windows Terminal via winget...
-        winget install --id Microsoft.WindowsTerminal -e --silent --accept-source-agreements --accept-package-agreements
-        where wt.exe >nul 2>&1
-        if not errorlevel 1 (
-            echo [OK] Windows Terminal installed and verified.
-        ) else (
-            echo [INFO] Windows Terminal installed. A terminal restart may be required to refresh PATH.
-        )
-    ) else (
-        echo [INFO] Winget not found. Use '/install-winget' or '/install-wt' in terminal for installer scripts.
-    )
-) else (
-    echo [OK] Windows Terminal [wt.exe] verified.
-)
-
-:: PowerShell 7 vs 5.1 Verification
-where pwsh.exe >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Modern PowerShell 7 [pwsh.exe] verified.
-    set PS_BIN=pwsh.exe
-) else (
-    echo [INFO] Modern PowerShell 7 not found. Using Windows PowerShell 5.1 fallback.
-    set PS_BIN=powershell.exe
-)
-
-echo.
-echo [*] Searching for available local port [8000-8010]...
-
-:: Detect available port without killing unrelated processes
-set PORT=
-for /f "usebackq" %%p in (`powershell -NoProfile -Command "$port = 8000; while ($port -le 8010) { $conns = Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue; if (-not $conns) { Write-Output $port; break }; $port++ }"`) do set PORT=%%p
-
-if not defined PORT (
-    echo [ERR] Ports 8000 through 8010 are all occupied by active processes.
-    echo [ERR] Please free a port or close conflicting applications before launching.
+if not exist "%~dp0index.html" (
+    echo [!] index.html not found in "%~dp0".
+    echo [i] Run this launcher from the root of the Programming-Related web application.
     pause
     exit /b 1
 )
 
-set HOST=127.0.0.1
-set URL=http://%HOST%:%PORT%
-echo [OK] Selected available port: %PORT%
+set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%PS_EXE%" set "PS_EXE=powershell.exe"
 
-echo [*] Initializing local HTTP server on port %PORT%...
-set SERVER_PID=
-
-:: Check Python runtime
-where python >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Detected Python runtime. Starting server...
-    for /f "usebackq" %%p in (`powershell -NoProfile -Command "$p = Start-Process -FilePath 'python' -ArgumentList @('-m', 'http.server', '%PORT%', '--bind', '%HOST%') -PassThru -WindowStyle Hidden; if ($p) { $p.Id }"`) do set SERVER_PID=%%p
-    goto :server_started
-)
-
-:: Check Node.js / npx runtime
-where npx.cmd >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Detected Node.js / npx runtime. Starting server...
-    for /f "usebackq" %%p in (`powershell -NoProfile -Command "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'npx', '--yes', 'serve', '-l', 'tcp://%HOST%:%PORT%', '.') -PassThru -WindowStyle Hidden; if ($p) { $p.Id }"`) do set SERVER_PID=%%p
-    goto :server_started
-)
-
-:: Check PHP CLI runtime
-where php.exe >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Detected PHP CLI runtime. Starting server...
-    for /f "usebackq" %%p in (`powershell -NoProfile -Command "$p = Start-Process -FilePath 'php' -ArgumentList @('-S', '%HOST%:%PORT%') -PassThru -WindowStyle Hidden; if ($p) { $p.Id }"`) do set SERVER_PID=%%p
-    goto :server_started
-)
-
-:: Fallback: Built-in Windows PowerShell HttpListener
-echo [OK] Starting built-in Windows PowerShell HttpListener fallback server...
-for /f "usebackq" %%p in (`powershell -NoProfile -Command "$cmd = '$port = %PORT%; $listener = New-Object System.Net.HttpListener; $listener.Prefixes.Add(''http://%HOST%:'' + $port + ''/''); $listener.Start(); while ($listener.IsListening) { try { $ctx = $listener.GetContext(); $req = $ctx.Request; $res = $ctx.Response; $rel = $req.Url.LocalPath.TrimStart(''/''); if ([string]::IsNullOrEmpty($rel)) { $rel = ''index.html'' }; $filePath = Join-Path (Get-Location) $rel.Replace(''/'', ''\''); if (Test-Path $filePath -PathType Leaf) { $ext = [System.IO.Path]::GetExtension($filePath).ToLower(); $mime = switch ($ext) { ''.html'' { ''text/html; charset=utf-8'' } ''.css'' { ''text/css; charset=utf-8'' } ''.js'' { ''application/javascript; charset=utf-8'' } ''.json'' { ''application/json; charset=utf-8'' } ''.png'' { ''image/png'' } ''.jpg'' { ''image/jpeg'' } ''.svg'' { ''image/svg+xml'' } default { ''application/octet-stream'' } }; $res.ContentType = $mime; $bytes = [System.IO.File]::ReadAllBytes($filePath); $res.ContentLength64 = $bytes.Length; $res.OutputStream.Write($bytes, 0, $bytes.Length); } else { $res.StatusCode = 404; $msg = [System.Text.Encoding]::UTF8.GetBytes(''404 Not Found''); $res.OutputStream.Write($msg, 0, $msg.Length); }; $res.OutputStream.Close(); } catch {} }'; $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd) -PassThru -WindowStyle Hidden; if ($p) { $p.Id }"`) do set SERVER_PID=%%p
-
-:server_started
-if not defined SERVER_PID (
-    echo [ERR] Failed to start local server process.
+set "GUID_DIR=%TEMP%\pr_launch_%RANDOM%_%RANDOM%"
+mkdir "%GUID_DIR%" 2>nul
+if not exist "%GUID_DIR%" (
+    echo [!] Failed to create temporary directory.
     pause
     exit /b 1
 )
-echo [OK] Server process spawned with PID %SERVER_PID%.
 
-:: Bounded server readiness verification [up to 15 seconds]
-echo [*] Verifying server readiness at %URL%...
-set SERVER_READY=0
-for /l %%i in (1,1,15) do (
-    if "!SERVER_READY!"=="0" (
-        powershell -NoProfile -Command "try { $req = [System.Net.HttpWebRequest]::Create('%URL%'); $req.Timeout = 2000; $res = $req.GetResponse(); if ([int]$res.StatusCode -eq 200) { $res.Close(); exit 0 } else { $res.Close(); exit 1 } } catch { exit 1 }" >nul 2>&1
-        if not errorlevel 1 (
-            set SERVER_READY=1
-        ) else (
-            timeout /t 1 /nobreak >nul
-        )
-    )
+set "HOST_PS1=%GUID_DIR%\launch_host.ps1"
+> "%HOST_PS1%" (
+    echo $ErrorActionPreference = 'Stop'
+    echo $WebRoot = [System.IO.Path]::GetFullPath('%~dp0'.TrimEnd('\'^)^)
+    echo $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    echo $arch = $env:PROCESSOR_ARCHITECTURE
+    echo if ($env:PROCESSOR_ARCHITEW6432^) { $arch = $env:PROCESSOR_ARCHITEW6432 }
+    echo Write-Host "[*] OS: $($os.Caption^) (Build $($os.BuildNumber^), $arch^)"
+    echo $port = $null
+    echo for ($p = 8000; $p -le 8010; $p++^) {
+    echo     try {
+    echo         $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $p^)
+    echo         $l.Start(^); $l.Stop(^); $port = $p; break
+    echo     } catch {}
+    echo }
+    echo if (-not $port^) { Write-Host "[!] All ports 8000-8010 are occupied." -ForegroundColor Red; exit 1 }
+    echo $url = "http://127.0.0.1:$port/"
+    echo $srvProc = $null
+    echo try {
+    echo     $py = Get-Command python -ErrorAction SilentlyContinue
+    echo     $php = Get-Command php -ErrorAction SilentlyContinue
+    echo     $node = Get-Command node -ErrorAction SilentlyContinue
+    echo     if ($py^) {
+    echo         Write-Host "[*] Starting Python HTTP server on $url"
+    echo         $pyCode = "import http.server,os,sys;root=os.path.realpath(sys.argv[1]);port=int(sys.argv[2]);"`
+    echo         $pyCode += "`nclass H(http.server.SimpleHTTPRequestHandler):`n def translate_path(self,p):`n  rel=p.split('?',1)[0].split('#',1)[0].lstrip('/')`n  full=os.path.realpath(os.path.join(root,rel))`n  return full if full==root or full.startswith(root+os.sep) else os.path.join(root,'__forbidden__')`n def list_directory(self,p): self.send_error(403); return None`nhttp.server.ThreadingHTTPServer(('127.0.0.1',port),H).serve_forever()"
+    echo         $pyFile = Join-Path $PSScriptRoot 'srv.py'
+    echo         Set-Content -LiteralPath $pyFile -Value $pyCode -Encoding UTF8
+    echo         $srvProc = Start-Process -FilePath $py.Source -ArgumentList @($pyFile, $WebRoot, $port^) -PassThru -WindowStyle Hidden
+    echo     } elseif ($php^) {
+    echo         Write-Host "[*] Starting PHP built-in server on $url"
+    echo         $srvProc = Start-Process -FilePath $php.Source -ArgumentList @('-S', "127.0.0.1:$port", '-t', $WebRoot^) -PassThru -WindowStyle Hidden
+    echo     } elseif ($node^) {
+    echo         Write-Host "[*] Starting Node.js HTTP server on $url"
+    echo         $jsCode = "const http=require('http'),fs=require('fs'),path=require('path');const root=fs.realpathSync(process.argv[1]);const port=+process.argv[2];const mime={'.html':'text/html','.css':'text/css','.js':'application/javascript','.json':'application/json','.md':'text/markdown','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon'};http.createServer((req,res)=>{if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end();}const host=(req.headers.host||'').split(':')[0];if(host&&host!=='127.0.0.1'&&host!=='localhost'){res.writeHead(403);return res.end();}let u=decodeURIComponent((req.url||'/').split('?')[0]);if(u==='/')u='/index.html';const fp=path.resolve(root,'.'+u);try{const rp=fs.realpathSync(fp);if(rp!==root&&!rp.startsWith(root+path.sep)){res.writeHead(403);return res.end();}if(fs.statSync(rp).isDirectory()){res.writeHead(403);return res.end();}res.writeHead(200,{'Content-Type':mime[path.extname(rp).toLowerCase()]||'application/octet-stream'});if(req.method==='HEAD')return res.end();fs.createReadStream(rp).pipe(res);}catch(e){res.writeHead(404);res.end('Not Found');}}).listen(port,'127.0.0.1');"
+    echo         $jsFile = Join-Path $PSScriptRoot 'srv.js'
+    echo         Set-Content -LiteralPath $jsFile -Value $jsCode -Encoding UTF8
+    echo         $srvProc = Start-Process -FilePath $node.Source -ArgumentList @($jsFile, $WebRoot, $port^) -PassThru -WindowStyle Hidden
+    echo     } else {
+    echo         Write-Host "[!] No supported runtime (python, php, or node) found in PATH." -ForegroundColor Red
+    echo         Write-Host "[i] Install Python 3, PHP, or Node.js to run the local server."
+    echo         exit 1
+    echo     }
+    echo     $ready = $false
+    echo     for ($i = 0; $i -lt 40; $i++^) {
+    echo         if ($srvProc.HasExited^) { break }
+    echo         try { $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 1; if ($r.StatusCode -eq 200^) { $ready = $true; break } } catch {}
+    echo         Start-Sleep -Milliseconds 250
+    echo     }
+    echo     if (-not $ready^) { Write-Host "[!] Server failed to become ready on $url" -ForegroundColor Red; exit 1 }
+    echo     Write-Host "[OK] Server PID $($srvProc.Id^) listening on $url" -ForegroundColor Green
+    echo     Start-Process $url
+    echo     Write-Host "[i] Press ENTER to stop the server and exit..."
+    echo     [void](Read-Host^)
+    echo } finally {
+    echo     if ($srvProc -and -not $srvProc.HasExited^) {
+    echo         Stop-Process -Id $srvProc.Id -Force -ErrorAction SilentlyContinue
+    echo         Write-Host "[*] Stopped server PID $($srvProc.Id^)."
+    echo     }
+    echo }
 )
 
-if not "%SERVER_READY%"=="1" (
-    echo [ERR] Local server failed to respond at %URL% within 15 seconds.
-    goto :cleanup
-)
-echo [OK] Local server confirmed responding at %URL%.
-
-:: Desktop App Launch Hierarchy
-echo [*] Launching desktop application...
-
-:: Tier 1: Python pywebview
-python -c "import webview" >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Launching via pywebview desktop shell...
-    python -c "import webview; webview.create_window('PowerShell 7.6.9', '%URL%', width=1100, height=680); webview.start()"
-    goto :cleanup
-)
-
-:: Tier 2: Edge App Mode [Standalone window]
-where msedge.exe >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Launching standalone Edge App Mode [1100x680]...
-    start "" msedge.exe --app=%URL% --window-size=1100,680
-    goto :await_exit
-)
-
-if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" (
-    echo [OK] Launching standalone Edge App Mode [1100x680]...
-    start "" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" --app=%URL% --window-size=1100,680
-    goto :await_exit
-)
-if exist "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" (
-    echo [OK] Launching standalone Edge App Mode [1100x680]...
-    start "" "%ProgramFiles%\Microsoft\Edge\Application\msedge.exe" --app=%URL% --window-size=1100,680
-    goto :await_exit
-)
-
-:: Tier 3: Chrome App Mode fallback
-where chrome.exe >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Launching Chrome App Mode [1100x680]...
-    start "" chrome.exe --app=%URL% --window-size=1100,680
-    goto :await_exit
-)
-
-:: Tier 4: Default Browser Fallback
-echo [OK] Launching in default web browser...
-start "" "%URL%"
-
-:await_exit
-echo.
-echo ====================================================================
-echo   [RUNNING] Windows 11 Terminal is active at %URL%
-echo.
-echo   Keep this launcher window open while using the application.
-echo   To stop the server and exit:
-echo     1. Close the terminal application window.
-echo     2. Press any key in this console window.
-echo ====================================================================
-pause >nul
-goto :cleanup
-
-:cleanup
-echo.
-echo [*] Shutting down local server...
-if defined SERVER_PID (
-    echo [*] Terminating owned server process tree [PID: %SERVER_PID%]...
-    taskkill /T /F /PID %SERVER_PID% >nul 2>&1
-    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq %SERVER_PID% } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Stop-Process -Id %SERVER_PID% -Force -ErrorAction SilentlyContinue" >nul 2>&1
-)
-if defined PORT (
-    powershell -NoProfile -Command "$retry = 0; while ($retry -lt 10) { $conns = Get-NetTCPConnection -LocalPort %PORT% -ErrorAction SilentlyContinue; if (-not $conns) { break }; Start-Sleep -Milliseconds 200; $retry++ }" >nul 2>&1
-)
-echo [OK] Server terminated cleanly.
-exit /b 0
+"%PS_EXE%" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%HOST_PS1%"
+set "RC=%ERRORLEVEL%"
+rmdir /s /q "%GUID_DIR%" 2>nul
+exit /b %RC%

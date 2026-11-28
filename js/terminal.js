@@ -1365,18 +1365,85 @@ export class Terminal {
    */
   executeDirectClone() {
     const bat = `@echo off
+setlocal EnableExtensions
 title Cloning for Local Text Indexing
 cd /d "%~dp0"
-echo [*] Creating local directory tmp\\txt-idx...
-if not exist "tmp\\txt-idx" mkdir "tmp\\txt-idx"
-echo [*] Cloning repository into tmp\\txt-idx...
-git clone --depth 1 https://github.com/${REPO_CONFIG.owner}/${REPO_CONFIG.repo}.git "tmp\\txt-idx"
-if %ERRORLEVEL% equ 0 (
-    echo [OK] Clone complete. Local files ready in tmp\\txt-idx.
-) else (
-    echo [!] Clone failed. Ensure Git is installed and available in PATH.
+
+where git >nul 2>&1
+if %ERRORLEVEL% neq 0 (
+    echo [!] Git is not installed or not available in PATH.
+    echo [i] Please install Git for Windows from https://git-scm.com/download/win and retry.
+    pause
+    exit /b 1
 )
+
+for /f "delims=" %%V in ('git --version 2^>nul') do set "GIT_VER=%%V"
+echo [*] Detected: %GIT_VER%
+
+set "TARGET_DIR=tmp\\txt-idx"
+if exist "%TARGET_DIR%" (
+    if exist "%TARGET_DIR%\\.git" (
+        for /f "delims=" %%R in ('git -C "%TARGET_DIR%" config --get remote.origin.url 2^>nul') do set "EXISTING_REMOTE=%%R"
+        for /f "delims=" %%B in ('git -C "%TARGET_DIR%" branch --show-current 2^>nul') do set "EXISTING_BRANCH=%%B"
+        echo [i] Destination "%TARGET_DIR%" already exists.
+        echo [i] Remote: %EXISTING_REMOTE% ^| Branch: %EXISTING_BRANCH%
+        if exist "%TARGET_DIR%\\.repo-id" (
+            echo [OK] Valid repository marker ^(.repo-id^) found. You can mount "%TARGET_DIR%" directly using /mount.
+            pause
+            exit /b 0
+        ) else (
+            echo [!] Existing directory does not contain .repo-id. Remove or rename it manually before cloning.
+            pause
+            exit /b 1
+        )
+    ) else (
+        echo [!] Destination "%TARGET_DIR%" already exists and is not a Git repository.
+        echo [i] Move or remove "%TARGET_DIR%" manually, then re-run this script.
+        pause
+        exit /b 1
+    )
+)
+
+if not exist "tmp" mkdir "tmp"
+set "STAGE_DIR=tmp\\txt-idx.staging.%RANDOM%"
+if exist "%STAGE_DIR%" set "STAGE_DIR=tmp\\txt-idx.staging.%RANDOM%_%RANDOM%"
+
+echo [*] Cloning branch 'main' (shallow depth 1; full working tree ~459 MB)...
+git clone --branch main --single-branch --depth 1 https://github.com/${REPO_CONFIG.owner}/${REPO_CONFIG.repo}.git "%STAGE_DIR%"
+if %ERRORLEVEL% neq 0 (
+    echo [!] Git clone failed. Cleaning up staging directory...
+    if exist "%STAGE_DIR%" rmdir /s /q "%STAGE_DIR%"
+    pause
+    exit /b 1
+)
+
+for /f "delims=" %%B in ('git -C "%STAGE_DIR%" branch --show-current 2^>nul') do set "CLONED_BRANCH=%%B"
+if /i not "%CLONED_BRANCH%"=="main" (
+    echo [!] Verification failed: expected branch 'main', got '%CLONED_BRANCH%'.
+    rmdir /s /q "%STAGE_DIR%"
+    pause
+    exit /b 1
+)
+
+if not exist "%STAGE_DIR%\\.repo-id" (
+    echo [!] Verification failed: .repo-id marker not found in cloned repository.
+    rmdir /s /q "%STAGE_DIR%"
+    pause
+    exit /b 1
+)
+
+move "%STAGE_DIR%" "%TARGET_DIR%" >nul
+if %ERRORLEVEL% neq 0 (
+    echo [!] Failed to move staging directory to "%TARGET_DIR%".
+    pause
+    exit /b 1
+)
+
+echo [OK] Clone verified on branch 'main' with .repo-id marker.
+echo [i] Local files ready in: %~dp0%TARGET_DIR%
+echo [i] Use /mount in the web terminal and select "%TARGET_DIR%" to enable local $ search.
 pause
+exit /b 0
 `;
     this.triggerScriptDownload("clone-index.bat", bat, "application/x-bat;charset=utf-8");
 
@@ -2778,201 +2845,94 @@ pause
    */
   generateWindowsLauncherScript() {
     return this.toCrlf(`@echo off
-setlocal enabledelayedexpansion
-title Windows 11 Terminal - Standalone Launcher
+setlocal EnableExtensions
+title Programming-Related Local Launcher
 cd /d "%~dp0"
 
-echo ====================================================================
-echo   [WIN] Windows 11 Terminal (PowerShell 7.6.9) Local Launcher
-echo   Repository: ${REPO_CONFIG.owner}/${REPO_CONFIG.repo}
-echo ====================================================================
-echo.
-
-:: Windows Version Detection
-set WIN_VER=Windows 10
-for /f "tokens=3" %%i in ('reg query "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion" /v CurrentBuildNumber 2^>nul') do (
-    if %%i geq 22000 (
-        set WIN_VER=Windows 11
-    )
-)
-echo [INFO] Detected OS: %WIN_VER%
-
-:: Windows Terminal [wt.exe] Verification & Auto-Baselining
-where wt.exe >nul 2>&1
-if errorlevel 1 (
-    echo [INFO] Windows Terminal not found. Checking winget...
-    where winget.exe >nul 2>&1
-    if not errorlevel 1 (
-        echo [*] Installing Windows Terminal via winget...
-        winget install --id Microsoft.WindowsTerminal -e --silent --accept-source-agreements --accept-package-agreements
-        where wt.exe >nul 2>&1
-        if not errorlevel 1 (
-            echo [OK] Windows Terminal installed and verified.
-        ) else (
-            echo [INFO] Windows Terminal installed. A terminal restart may be required to refresh PATH.
-        )
-    ) else (
-        echo [INFO] Winget not found. Use '/install-winget' or '/install-wt' in terminal for installer scripts.
-    )
-) else (
-    echo [OK] Windows Terminal [wt.exe] verified.
-)
-
-:: PowerShell 7 vs 5.1 Verification
-where pwsh.exe >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Modern PowerShell 7 [pwsh.exe] verified.
-    set PS_BIN=pwsh.exe
-) else (
-    echo [INFO] Modern PowerShell 7 not found. Using Windows PowerShell 5.1 fallback.
-    set PS_BIN=powershell.exe
-)
-
-echo.
-echo [*] Searching for available local port [8000-8010]...
-
-:: Detect available port without killing unrelated processes
-set PORT=
-for /f "usebackq" %%p in (\`powershell -NoProfile -Command "$port = 8000; while ($port -le 8010) { $conns = Get-NetTCPConnection -LocalPort $port -ErrorAction SilentlyContinue; if (-not $conns) { Write-Output $port; break }; $port++ }"\`) do set PORT=%%p
-
-if not defined PORT (
-    echo [ERR] Ports 8000 through 8010 are all occupied by active processes.
-    echo [ERR] Please free a port or close conflicting applications before launching.
+if not exist "%~dp0index.html" (
+    echo [!] index.html not found in "%~dp0".
+    echo [i] Run this launcher from the root of the Programming-Related web application.
     pause
     exit /b 1
 )
 
-set HOST=127.0.0.1
-set URL=http://%HOST%:%PORT%
-echo [OK] Selected available port: %PORT%
+set "PS_EXE=%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+if not exist "%PS_EXE%" set "PS_EXE=powershell.exe"
 
-echo [*] Initializing local HTTP server on port %PORT%...
-set SERVER_PID=
-
-:: Check Python runtime
-where python >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Detected Python runtime. Starting server...
-    for /f "usebackq" %%p in (\`powershell -NoProfile -Command "$p = Start-Process -FilePath 'python' -ArgumentList @('-m', 'http.server', '%PORT%', '--bind', '%HOST%') -PassThru -WindowStyle Hidden; if ($p) { $p.Id }"\`) do set SERVER_PID=%%p
-    goto :server_started
-)
-
-:: Check Node.js / npx runtime
-where npx.cmd >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Detected Node.js / npx runtime. Starting server...
-    for /f "usebackq" %%p in (\`powershell -NoProfile -Command "$p = Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', 'npx', '--yes', 'serve', '-l', 'tcp://%HOST%:%PORT%', '.') -PassThru -WindowStyle Hidden; if ($p) { $p.Id }"\`) do set SERVER_PID=%%p
-    goto :server_started
-)
-
-:: Check PHP CLI runtime
-where php.exe >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Detected PHP CLI runtime. Starting server...
-    for /f "usebackq" %%p in (\`powershell -NoProfile -Command "$p = Start-Process -FilePath 'php' -ArgumentList @('-S', '%HOST%:%PORT%') -PassThru -WindowStyle Hidden; if ($p) { $p.Id }"\`) do set SERVER_PID=%%p
-    goto :server_started
-)
-
-:: Fallback: Built-in Windows PowerShell HttpListener
-echo [OK] Starting built-in Windows PowerShell HttpListener fallback server...
-for /f "usebackq" %%p in (\`powershell -NoProfile -Command "$cmd = '$port = %PORT%; $listener = New-Object System.Net.HttpListener; $listener.Prefixes.Add(''http://%HOST%:'' + $port + ''/''); $listener.Start(); while ($listener.IsListening) { try { $ctx = $listener.GetContext(); $req = $ctx.Request; $res = $ctx.Response; $rel = $req.Url.LocalPath.TrimStart(''/''); if ([string]::IsNullOrEmpty($rel)) { $rel = ''index.html'' }; $filePath = Join-Path (Get-Location) $rel.Replace(''/'', ''\\''); if (Test-Path $filePath -PathType Leaf) { $ext = [System.IO.Path]::GetExtension($filePath).ToLower(); $mime = switch ($ext) { ''.html'' { ''text/html; charset=utf-8'' } ''.css'' { ''text/css; charset=utf-8'' } ''.js'' { ''application/javascript; charset=utf-8'' } ''.json'' { ''application/json; charset=utf-8'' } ''.png'' { ''image/png'' } ''.jpg'' { ''image/jpeg'' } ''.svg'' { ''image/svg+xml'' } default { ''application/octet-stream'' } }; $res.ContentType = $mime; $bytes = [System.IO.File]::ReadAllBytes($filePath); $res.ContentLength64 = $bytes.Length; $res.OutputStream.Write($bytes, 0, $bytes.Length); } else { $res.StatusCode = 404; $msg = [System.Text.Encoding]::UTF8.GetBytes(''404 Not Found''); $res.OutputStream.Write($msg, 0, $msg.Length); }; $res.OutputStream.Close(); } catch {} }'; $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cmd) -PassThru -WindowStyle Hidden; if ($p) { $p.Id }"\`) do set SERVER_PID=%%p
-
-:server_started
-if not defined SERVER_PID (
-    echo [ERR] Failed to start local server process.
+set "GUID_DIR=%TEMP%\\pr_launch_%RANDOM%_%RANDOM%"
+mkdir "%GUID_DIR%" 2>nul
+if not exist "%GUID_DIR%" (
+    echo [!] Failed to create temporary directory.
     pause
     exit /b 1
 )
-echo [OK] Server process spawned with PID %SERVER_PID%.
 
-:: Bounded server readiness verification [up to 15 seconds]
-echo [*] Verifying server readiness at %URL%...
-set SERVER_READY=0
-for /l %%i in (1,1,15) do (
-    if "!SERVER_READY!"=="0" (
-        powershell -NoProfile -Command "try { $req = [System.Net.HttpWebRequest]::Create('%URL%'); $req.Timeout = 2000; $res = $req.GetResponse(); if ([int]$res.StatusCode -eq 200) { $res.Close(); exit 0 } else { $res.Close(); exit 1 } } catch { exit 1 }" >nul 2>&1
-        if not errorlevel 1 (
-            set SERVER_READY=1
-        ) else (
-            timeout /t 1 /nobreak >nul
-        )
-    )
+set "HOST_PS1=%GUID_DIR%\\launch_host.ps1"
+> "%HOST_PS1%" (
+    echo $ErrorActionPreference = 'Stop'
+    echo $WebRoot = [System.IO.Path]::GetFullPath('%~dp0'.TrimEnd('\\'^)^)
+    echo $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    echo $arch = $env:PROCESSOR_ARCHITECTURE
+    echo if ($env:PROCESSOR_ARCHITEW6432^) { $arch = $env:PROCESSOR_ARCHITEW6432 }
+    echo Write-Host "[*] OS: $($os.Caption^) (Build $($os.BuildNumber^), $arch^)"
+    echo $port = $null
+    echo for ($p = 8000; $p -le 8010; $p++^) {
+    echo     try {
+    echo         $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $p^)
+    echo         $l.Start(^); $l.Stop(^); $port = $p; break
+    echo     } catch {}
+    echo }
+    echo if (-not $port^) { Write-Host "[!] All ports 8000-8010 are occupied." -ForegroundColor Red; exit 1 }
+    echo $url = "http://127.0.0.1:$port/"
+    echo $srvProc = $null
+    echo try {
+    echo     $py = Get-Command python -ErrorAction SilentlyContinue
+    echo     $php = Get-Command php -ErrorAction SilentlyContinue
+    echo     $node = Get-Command node -ErrorAction SilentlyContinue
+    echo     if ($py^) {
+    echo         Write-Host "[*] Starting Python HTTP server on $url"
+    echo         $pyCode = "import http.server,os,sys;root=os.path.realpath(sys.argv[1]);port=int(sys.argv[2]);"\`
+    echo         $pyCode += "\`nclass H(http.server.SimpleHTTPRequestHandler):\`n def translate_path(self,p):\`n  rel=p.split('?',1)[0].split('#',1)[0].lstrip('/')\`n  full=os.path.realpath(os.path.join(root,rel))\`n  return full if full==root or full.startswith(root+os.sep) else os.path.join(root,'__forbidden__')\`n def list_directory(self,p): self.send_error(403); return None\`nhttp.server.ThreadingHTTPServer(('127.0.0.1',port),H).serve_forever()"
+    echo         $pyFile = Join-Path $PSScriptRoot 'srv.py'
+    echo         Set-Content -LiteralPath $pyFile -Value $pyCode -Encoding UTF8
+    echo         $srvProc = Start-Process -FilePath $py.Source -ArgumentList @($pyFile, $WebRoot, $port^) -PassThru -WindowStyle Hidden
+    echo     } elseif ($php^) {
+    echo         Write-Host "[*] Starting PHP built-in server on $url"
+    echo         $srvProc = Start-Process -FilePath $php.Source -ArgumentList @('-S', "127.0.0.1:$port", '-t', $WebRoot^) -PassThru -WindowStyle Hidden
+    echo     } elseif ($node^) {
+    echo         Write-Host "[*] Starting Node.js HTTP server on $url"
+    echo         $jsCode = "const http=require('http'),fs=require('fs'),path=require('path');const root=fs.realpathSync(process.argv[1]);const port=+process.argv[2];const mime={'.html':'text/html','.css':'text/css','.js':'application/javascript','.json':'application/json','.md':'text/markdown','.png':'image/png','.svg':'image/svg+xml','.ico':'image/x-icon'};http.createServer((req,res)=>{if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end();}const host=(req.headers.host||'').split(':')[0];if(host&&host!=='127.0.0.1'&&host!=='localhost'){res.writeHead(403);return res.end();}let u=decodeURIComponent((req.url||'/').split('?')[0]);if(u==='/')u='/index.html';const fp=path.resolve(root,'.'+u);try{const rp=fs.realpathSync(fp);if(rp!==root&&!rp.startsWith(root+path.sep)){res.writeHead(403);return res.end();}if(fs.statSync(rp).isDirectory()){res.writeHead(403);return res.end();}res.writeHead(200,{'Content-Type':mime[path.extname(rp).toLowerCase()]||'application/octet-stream'});if(req.method==='HEAD')return res.end();fs.createReadStream(rp).pipe(res);}catch(e){res.writeHead(404);res.end('Not Found');}}).listen(port,'127.0.0.1');"
+    echo         $jsFile = Join-Path $PSScriptRoot 'srv.js'
+    echo         Set-Content -LiteralPath $jsFile -Value $jsCode -Encoding UTF8
+    echo         $srvProc = Start-Process -FilePath $node.Source -ArgumentList @($jsFile, $WebRoot, $port^) -PassThru -WindowStyle Hidden
+    echo     } else {
+    echo         Write-Host "[!] No supported runtime (python, php, or node) found in PATH." -ForegroundColor Red
+    echo         Write-Host "[i] Install Python 3, PHP, or Node.js to run the local server."
+    echo         exit 1
+    echo     }
+    echo     $ready = $false
+    echo     for ($i = 0; $i -lt 40; $i++^) {
+    echo         if ($srvProc.HasExited^) { break }
+    echo         try { $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 1; if ($r.StatusCode -eq 200^) { $ready = $true; break } } catch {}
+    echo         Start-Sleep -Milliseconds 250
+    echo     }
+    echo     if (-not $ready^) { Write-Host "[!] Server failed to become ready on $url" -ForegroundColor Red; exit 1 }
+    echo     Write-Host "[OK] Server PID $($srvProc.Id^) listening on $url" -ForegroundColor Green
+    echo     Start-Process $url
+    echo     Write-Host "[i] Press ENTER to stop the server and exit..."
+    echo     [void](Read-Host^)
+    echo } finally {
+    echo     if ($srvProc -and -not $srvProc.HasExited^) {
+    echo         Stop-Process -Id $srvProc.Id -Force -ErrorAction SilentlyContinue
+    echo         Write-Host "[*] Stopped server PID $($srvProc.Id^)."
+    echo     }
+    echo }
 )
 
-if not "%SERVER_READY%"=="1" (
-    echo [ERR] Local server failed to respond at %URL% within 15 seconds.
-    goto :cleanup
-)
-echo [OK] Local server confirmed responding at %URL%.
-
-:: Desktop App Launch Hierarchy
-echo [*] Launching desktop application...
-
-:: Tier 1: Python pywebview
-python -c "import webview" >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Launching via pywebview desktop shell...
-    python -c "import webview; webview.create_window('PowerShell 7.6.9', '%URL%', width=1100, height=680); webview.start()"
-    goto :cleanup
-)
-
-:: Tier 2: Edge App Mode [Standalone window]
-where msedge.exe >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Launching standalone Edge App Mode [1100x680]...
-    start "" msedge.exe --app=%URL% --window-size=1100,680
-    goto :await_exit
-)
-
-if exist "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" (
-    echo [OK] Launching standalone Edge App Mode [1100x680]...
-    start "" "%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" --app=%URL% --window-size=1100,680
-    goto :await_exit
-)
-if exist "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" (
-    echo [OK] Launching standalone Edge App Mode [1100x680]...
-    start "" "%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe" --app=%URL% --window-size=1100,680
-    goto :await_exit
-)
-
-:: Tier 3: Chrome App Mode fallback
-where chrome.exe >nul 2>&1
-if not errorlevel 1 (
-    echo [OK] Launching Chrome App Mode [1100x680]...
-    start "" chrome.exe --app=%URL% --window-size=1100,680
-    goto :await_exit
-)
-
-:: Tier 4: Default Browser Fallback
-echo [OK] Launching in default web browser...
-start "" "%URL%"
-
-:await_exit
-echo.
-echo ====================================================================
-echo   [RUNNING] Windows 11 Terminal is active at %URL%
-echo.
-echo   Keep this launcher window open while using the application.
-echo   To stop the server and exit:
-echo     1. Close the terminal application window.
-echo     2. Press any key in this console window.
-echo ====================================================================
-pause >nul
-goto :cleanup
-
-:cleanup
-echo.
-echo [*] Shutting down local server...
-if defined SERVER_PID (
-    echo [*] Terminating owned server process tree [PID: %SERVER_PID%]...
-    taskkill /T /F /PID %SERVER_PID% >nul 2>&1
-    powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq %SERVER_PID% } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Stop-Process -Id %SERVER_PID% -Force -ErrorAction SilentlyContinue" >nul 2>&1
-)
-if defined PORT (
-    powershell -NoProfile -Command "$retry = 0; while ($retry -lt 10) { $conns = Get-NetTCPConnection -LocalPort %PORT% -ErrorAction SilentlyContinue; if (-not $conns) { break }; Start-Sleep -Milliseconds 200; $retry++ }" >nul 2>&1
-)
-echo [OK] Server terminated cleanly.
-exit /b 0
+"%PS_EXE%" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%HOST_PS1%"
+set "RC=%ERRORLEVEL%"
+rmdir /s /q "%GUID_DIR%" 2>nul
+exit /b %RC%
 `);
   }
   generateUbuntuLauncherScript() {
@@ -3307,477 +3267,189 @@ exit /b !errorlevel!
 
   generateInstallWingetScript() {
     return this.toCrlf(`@echo off
-setlocal enabledelayedexpansion
-title Windows Package Manager (winget) Installer & Upgrader
-cd /d "%~dp0"
-
-echo ====================================================================
-echo   [WIN] Windows Package Manager (winget) Automated Engine
-echo ====================================================================
-echo.
-
-:: 1. Existing Installation & Health Verification
-where winget.exe >nul 2>nul
-if !errorlevel! equ 0 (
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-      "try { " ^
-      "  $v = winget --version 2>$null; " ^
-      "  $pkg = Get-AppxPackage Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue; " ^
-      "  if ($v -and $pkg) { " ^
-      "    Write-Host ('[OK] Detected healthy winget.exe (Client: ' + $v + ' | Package: ' + $pkg.Version + ')'); " ^
-      "    exit 0; " ^
-      "  } else { exit 1 }; " ^
-      "} catch { exit 1 }"
-    if !errorlevel! equ 0 (
-        echo [*] Checking for Windows Package Manager updates via winget...
-        winget upgrade --id Microsoft.DesktopAppInstaller -e --silent --accept-source-agreements --accept-package-agreements
-        if !errorlevel! equ 0 (
-            echo [OK] Windows Package Manager is up to date!
-        ) else (
-            echo [INFO] winget upgrade completed or already on latest release.
-        )
-        echo.
-        pause
-        exit /b 0
-    )
+setlocal EnableExtensions
+title Install / Repair WinGet (App Installer)
+set "GUID_DIR=%TEMP%\pr_winget_%RANDOM%_%RANDOM%"
+mkdir "%GUID_DIR%" 2>nul
+set "PS1=%GUID_DIR%\install_winget.ps1"
+> "%PS1%" (
+  echo $ErrorActionPreference = "Stop"
+  echo $logDir = Join-Path $env:LOCALAPPDATA "ProgrammingRelated\Installer\Logs"
+  echo New-Item -ItemType Directory -Path $logDir -Force ^| Out-Null
+  echo $logFile = Join-Path $logDir ("install_winget_" + (Get-Date -Format "yyyyMMdd_HHmmss"^) + ".log"^)
+  echo function Log($m^) { $line = "[$(Get-Date -Format o^)] $m"; Write-Host $m; Add-Content -LiteralPath $logFile -Value $line }
+  echo $os = Get-CimInstance Win32_OperatingSystem
+  echo $build = [int]$os.BuildNumber
+  echo $arch = if ($env:PROCESSOR_ARCHITEW6432^) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  echo Log "OS: $($os.Caption^) Build $build Arch $arch"
+  echo if ($build -lt 17763^) { Log "[!] UNSUPPORTED_OS: WinGet requires Windows 10 1809 (build 17763^) or later."; exit 2 }
+  echo function Test-WingetReady {
+  echo   $pkg = Get-AppxPackage -Name "Microsoft.DesktopAppInstaller" -ErrorAction SilentlyContinue
+  echo   if (-not $pkg^) { return $false }
+  echo   $cmd = Get-Command winget.exe -ErrorAction SilentlyContinue
+  echo   if (-not $cmd^) { return $false }
+  echo   try { $v = ^& $cmd.Source --version 2^>$null; if ($LASTEXITCODE -eq 0 -and $v^) { Log "[OK] WinGet verified: $v"; return $true } } catch {}
+  echo   return $false
+  echo }
+  echo if (Test-WingetReady^) { Log "SUCCESS_ALREADY_CURRENT"; exit 0 }
+  echo $pkg = Get-AppxPackage -Name "Microsoft.DesktopAppInstaller" -ErrorAction SilentlyContinue
+  echo if ($pkg^) {
+  echo   Log "[*] App Installer package found ($($pkg.Version^)^) but winget alias unavailable; registering..."
+  echo   Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction SilentlyContinue
+  echo   Start-Sleep -Seconds 2
+  echo   if (Test-WingetReady^) { Log "SUCCESS_REPAIRED"; exit 0 }
+  echo }
+  echo Log "[*] Fetching latest official microsoft/winget-cli release..."
+  echo [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  echo try {
+  echo   $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/winget-cli/releases/latest" -Headers @{ "User-Agent" = "ProgrammingRelated-Installer" } -TimeoutSec 20
+  echo   $asset = $rel.assets ^| Where-Object { $_.name -like "*.msixbundle" } ^| Select-Object -First 1
+  echo   if (-not $asset^) { Log "[!] Release asset missing."; exit 4 }
+  echo   $part = Join-Path $PSScriptRoot ($asset.name + ".part"^)
+  echo   $final = Join-Path $PSScriptRoot $asset.name
+  echo   Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $part -UseBasicParsing -TimeoutSec 120
+  echo   Move-Item -LiteralPath $part -Destination $final -Force
+  echo   $sig = Get-AuthenticodeSignature -LiteralPath $final
+  echo   if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notlike "*Microsoft*"^) { Log "[!] SIGNATURE_FAILURE"; exit 5 }
+  echo   Add-AppxPackage -Path $final
+  echo   Start-Sleep -Seconds 2
+  echo   if (Test-WingetReady^) { Log "SUCCESS_NEW_INSTALL"; exit 0 }
+  echo   Log "[!] VERIFICATION_FAILURE: Package installed but winget --version failed (terminal restart may be required^)."; exit 7
+  echo } catch {
+  echo   Log "[!] INSTALLATION_FAILURE: $($_.Exception.Message^)"; exit 1
+  echo }
 )
-
-echo [WARN] winget.exe not found or requires installation/repair.
-echo [*] Starting AppX Deployment Service (AppXSvc)...
-net start AppXSvc >nul 2>&1
-
-:: Create unique temporary directory
-for /f "delims=" %%g in ('powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "[System.Guid]::NewGuid().ToString()"') do set UNIQUE_ID=%%g
-set TMP_DIR=%TEMP%\\ProgrammingRelated\\Installer\\winget_!UNIQUE_ID!
-mkdir "!TMP_DIR!" 2>nul
-
-echo [*] Resolving latest official DesktopAppInstaller release and architecture prerequisites...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$ErrorActionPreference = 'Stop'; " ^
-  "try { " ^
-  "  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " ^
-  "  $arch = if ([System.Environment]::Is64BitOperatingSystem) { if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'x64' } } else { 'x86' }; " ^
-  "  Write-Host ('[INFO] Detected Native Architecture: ' + $arch); " ^
-  "  $vclibsUrl = switch ($arch) { " ^
-  "    'arm64' { 'https://aka.ms/Microsoft.VCLibs.arm64.14.00.Desktop.appx' } " ^
-  "    'x86'   { 'https://aka.ms/Microsoft.VCLibs.x86.14.00.Desktop.appx' } " ^
-  "    default { 'https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx' } " ^
-  "  }; " ^
-  "  $uiXamlUrl = switch ($arch) { " ^
-  "    'arm64' { 'https://github.com/microsoft/microsoft-ui-xaml/releases/download/v2.8.6/Microsoft.UI.Xaml.2.8.arm64.appx' } " ^
-  "    'x86'   { 'https://github.com/microsoft/microsoft-ui-xaml/releases/download/v2.8.6/Microsoft.UI.Xaml.2.8.x86.appx' } " ^
-  "    default { 'https://github.com/microsoft/microsoft-ui-xaml/releases/download/v2.8.6/Microsoft.UI.Xaml.2.8.x64.appx' } " ^
-  "  }; " ^
-  "  Write-Host '[*] Fetching latest release metadata from microsoft/winget-cli...'; " ^
-  "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/microsoft/winget-cli/releases/latest' -Headers @{'User-Agent'='PowerShell'}; " ^
-  "  $bundleAsset = $rel.assets | Where-Object { $_.name -like '*DesktopAppInstaller*8wekyb3d8bbwe.msixbundle' } | Select-Object -First 1; " ^
-  "  if (!$bundleAsset) { throw 'Could not locate DesktopAppInstaller msixbundle in latest release.' }; " ^
-  "  $bundleUrl = $bundleAsset.browser_download_url; " ^
-  "  Write-Host ('[*] Downloading VCLibs (' + $arch + ')...'); " ^
-  "  Invoke-WebRequest -Uri $vclibsUrl -OutFile '!TMP_DIR!\\VCLibs.appx' -UseBasicParsing; " ^
-  "  Write-Host ('[*] Downloading UI.Xaml 2.8 (' + $arch + ')...'); " ^
-  "  Invoke-WebRequest -Uri $uiXamlUrl -OutFile '!TMP_DIR!\\UIXaml.appx' -UseBasicParsing; " ^
-  "  Write-Host ('[*] Downloading DesktopAppInstaller msixbundle (' + $bundleAsset.name + ')...'); " ^
-  "  Invoke-WebRequest -Uri $bundleUrl -OutFile '!TMP_DIR!\\winget.msixbundle' -UseBasicParsing; " ^
-  "  Write-Host '[OK] Download completed successfully.'; " ^
-  "  exit 0; " ^
-  "} catch { " ^
-  "  Write-Host ('[ERR] Failed to download winget prerequisites: ' + $_.Exception.Message); " ^
-  "  exit 1; " ^
-  "}"
-
-if !errorlevel! neq 0 (
-    echo [ERR] Failed to download prerequisites. Aborting installation.
-    rd /s /q "!TMP_DIR!" 2>nul
-    pause
-    exit /b 1
-)
-
-echo.
-echo [*] Engine 1: Installing via Add-AppxPackage in user profile...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "try { " ^
-  "  Add-AppxPackage -Path '!TMP_DIR!\\VCLibs.appx' -ErrorAction Stop; " ^
-  "  Add-AppxPackage -Path '!TMP_DIR!\\UIXaml.appx' -ErrorAction Stop; " ^
-  "  Add-AppxPackage -Path '!TMP_DIR!\\winget.msixbundle' -ErrorAction Stop; " ^
-  "  Write-Host '[OK] Engine 1 (Add-AppxPackage) completed successfully.'; " ^
-  "  exit 0; " ^
-  "} catch { " ^
-  "  Write-Host ('[WARN] Engine 1 failed: ' + $_.Exception.Message); " ^
-  "  exit 1; " ^
-  "}"
-
-if !errorlevel! neq 0 (
-    echo [*] Engine 2: Invoking DISM Provisioning Fallback...
-    net session >nul 2>&1
-    if !errorlevel! neq 0 (
-        echo [INFO] Requesting Administrator elevation for DISM provisioning...
-        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process cmd -ArgumentList '/c \"\"%~f0\"\"' -Verb RunAs"
-        exit /b
-    )
-    dism.exe /Online /Add-ProvisionedAppxPackage /PackagePath:"!TMP_DIR!\\winget.msixbundle" /DependencyPackagePath:"!TMP_DIR!\\VCLibs.appx" /DependencyPackagePath:"!TMP_DIR!\\UIXaml.appx" /SkipLicense
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "Add-AppxPackage -RegisterByFamilyName -MainPackage Microsoft.DesktopAppInstaller_8wekyb3d8bbwe -ErrorAction SilentlyContinue"
-)
-
-:VERIFY_WINGET
-rd /s /q "!TMP_DIR!" 2>nul
-
-echo.
-echo [*] Verifying Windows Package Manager installation...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "try { " ^
-  "  $pkg = Get-AppxPackage Microsoft.DesktopAppInstaller -ErrorAction SilentlyContinue; " ^
-  "  if ($pkg) { " ^
-  "    Write-Host ('[OK] Microsoft.DesktopAppInstaller AppX Registration: ' + $pkg.PackageFullName); " ^
-  "  } else { " ^
-  "    Write-Host '[WARN] Microsoft.DesktopAppInstaller package not registered.'; " ^
-  "  }; " ^
-  "  where.exe winget.exe >$null 2>&1; " ^
-  "  if ($LASTEXITCODE -eq 0) { " ^
-  "    $ver = winget --version 2>$null; " ^
-  "    Write-Host ('[OK] winget client version: ' + $ver); " ^
-  "    exit 0; " ^
-  "  } else { " ^
-  "    Write-Host '[INFO] winget.exe execution alias will be active upon restarting your terminal session.'; " ^
-  "    exit 0; " ^
-  "  } " ^
-  "} catch { " ^
-  "  Write-Host ('[ERR] Verification error: ' + $_.Exception.Message); " ^
-  "  exit 1; " ^
-  "}"
-
-if !errorlevel! equ 0 (
-    echo [OK] Windows Package Manager (winget) setup complete.
-) else (
-    echo [WARN] Verification returned non-zero code. Please check AppX logs.
-)
-
-echo.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
+set "RC=%ERRORLEVEL%"
+rmdir /s /q "%GUID_DIR%" 2>nul
 pause
-exit /b !errorlevel!
+exit /b %RC%
 `);
   }
-
   generateInstallWTScript() {
     return this.toCrlf(`@echo off
-setlocal enabledelayedexpansion
-title Windows Terminal Installer
-cd /d "%~dp0"
-
-echo ====================================================================
-echo   [WIN] Windows Terminal (wt.exe) Automated Installer
-echo ====================================================================
-echo.
-
-:: 1. Inspection: Check existing Windows Terminal
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "try { " ^
-  "  $pkg = Get-AppxPackage Microsoft.WindowsTerminal -ErrorAction SilentlyContinue; " ^
-  "  if ($pkg) { " ^
-  "    Write-Host ('[OK] Detected Windows Terminal package: ' + $pkg.PackageFullName); " ^
-  "    exit 0; " ^
-  "  } else { exit 1 }; " ^
-  "} catch { exit 1 }"
-
-if !errorlevel! equ 0 (
-    echo [*] Checking for Windows Terminal updates via winget...
-    where winget.exe >nul 2>nul
-    if !errorlevel! equ 0 (
-        winget upgrade --id Microsoft.WindowsTerminal -e --silent --accept-source-agreements --accept-package-agreements
-        if !errorlevel! equ 0 (
-            echo [OK] Windows Terminal is up to date!
-        ) else (
-            echo [INFO] Windows Terminal is already installed on the latest version.
-        )
-    ) else (
-        echo [OK] Windows Terminal is already installed and healthy.
-    )
-    echo.
-    pause
-    exit /b 0
+setlocal EnableExtensions
+title Install / Update Windows Terminal
+set "GUID_DIR=%TEMP%\pr_wt_%RANDOM%_%RANDOM%"
+mkdir "%GUID_DIR%" 2>nul
+set "PS1=%GUID_DIR%\install_wt.ps1"
+> "%PS1%" (
+  echo $ErrorActionPreference = "Stop"
+  echo $logDir = Join-Path $env:LOCALAPPDATA "ProgrammingRelated\Installer\Logs"
+  echo New-Item -ItemType Directory -Path $logDir -Force ^| Out-Null
+  echo $logFile = Join-Path $logDir ("install_wt_" + (Get-Date -Format "yyyyMMdd_HHmmss"^) + ".log"^)
+  echo function Log($m^) { $line = "[$(Get-Date -Format o^)] $m"; Write-Host $m; Add-Content -LiteralPath $logFile -Value $line }
+  echo $os = Get-CimInstance Win32_OperatingSystem
+  echo $build = [int]$os.BuildNumber
+  echo $arch = if ($env:PROCESSOR_ARCHITEW6432^) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  echo Log "OS: $($os.Caption^) Build $build Arch $arch"
+  echo if ($build -lt 19041^) { Log "[!] UNSUPPORTED_OS: Windows Terminal requires Windows 10 2004 (build 19041^) or later."; exit 2 }
+  echo $wg = Get-Command winget.exe -ErrorAction SilentlyContinue
+  echo if ($wg^) {
+  echo   $existing = Get-AppxPackage -Name "Microsoft.WindowsTerminal" -ErrorAction SilentlyContinue
+  echo   if ($existing^) {
+  echo     Log "[*] Updating Microsoft.WindowsTerminal ($($existing.Version^)^) via WinGet..."
+  echo     ^& $wg.Source upgrade --id Microsoft.WindowsTerminal --exact --accept-source-agreements --accept-package-agreements
+  echo     if ($LASTEXITCODE -eq 0^) { Log "SUCCESS_UPDATED"; exit 0 }
+  echo     if ($LASTEXITCODE -eq -1978335189^) { Log "SUCCESS_ALREADY_CURRENT"; exit 0 }
+  echo     Log "[!] WinGet upgrade returned exit code $LASTEXITCODE (not claiming up-to-date^)."
+  echo   } else {
+  echo     Log "[*] Installing Microsoft.WindowsTerminal via WinGet..."
+  echo     ^& $wg.Source install --id Microsoft.WindowsTerminal --exact --accept-source-agreements --accept-package-agreements
+  echo     if ($LASTEXITCODE -eq 0 -and (Get-AppxPackage -Name "Microsoft.WindowsTerminal" -ErrorAction SilentlyContinue^)^) { Log "SUCCESS_NEW_INSTALL"; exit 0 }
+  echo     Log "[!] WinGet install failed ($LASTEXITCODE^); trying official GitHub fallback..."
+  echo   }
+  echo }
+  echo [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  echo try {
+  echo   $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/microsoft/terminal/releases/latest" -Headers @{ "User-Agent" = "ProgrammingRelated-Installer" } -TimeoutSec 20
+  echo   $asset = $rel.assets ^| Where-Object { $_.name -like "*.msixbundle" } ^| Select-Object -First 1
+  echo   if (-not $asset^) { Log "[!] Release asset missing."; exit 4 }
+  echo   $part = Join-Path $PSScriptRoot ($asset.name + ".part"^)
+  echo   $final = Join-Path $PSScriptRoot $asset.name
+  echo   Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $part -UseBasicParsing -TimeoutSec 120
+  echo   Move-Item -LiteralPath $part -Destination $final -Force
+  echo   $sig = Get-AuthenticodeSignature -LiteralPath $final
+  echo   if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notlike "*Microsoft*"^) { Log "[!] SIGNATURE_FAILURE"; exit 5 }
+  echo   Add-AppxPackage -Path $final
+  echo   $pkg = Get-AppxPackage -Name "Microsoft.WindowsTerminal" -ErrorAction SilentlyContinue
+  echo   if ($pkg^) { Log "SUCCESS_NEW_INSTALL: $($pkg.Version^)"; exit 0 }
+  echo   Log "[!] VERIFICATION_FAILURE"; exit 7
+  echo } catch {
+  echo   Log "[!] INSTALLATION_FAILURE: $($_.Exception.Message^)"; exit 1
+  echo }
 )
-
-:: 2. Tier 1: Windows Package Manager (winget)
-where winget.exe >nul 2>nul
-if !errorlevel! equ 0 (
-    echo [OK] Detected winget. Installing Windows Terminal via winget...
-    winget install --id Microsoft.WindowsTerminal -e --silent --accept-source-agreements --accept-package-agreements
-    if !errorlevel! equ 0 (
-        powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-          "$pkg = Get-AppxPackage Microsoft.WindowsTerminal -ErrorAction SilentlyContinue; if ($pkg) { exit 0 } else { exit 1 }"
-        if !errorlevel! equ 0 (
-            echo [OK] Windows Terminal installed successfully via winget!
-            goto :VERIFY_WT
-        )
-    )
-    echo [INFO] Winget installation encountered an issue or package not detected. Falling back to MSIX bundle...
-) else (
-    echo [INFO] winget not detected. Proceeding to official GitHub MSIX bundle...
-)
-
-:: 3. Tier 2: Dynamic Official MSIX Bundle Download & Authenticode Check
-for /f "delims=" %%g in ('powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "[System.Guid]::NewGuid().ToString()"') do set UNIQUE_ID=%%g
-set TMP_WT=%TEMP%\\ProgrammingRelated\\Installer\\wt_!UNIQUE_ID!
-mkdir "!TMP_WT!" 2>nul
-
-echo [*] Querying latest stable Windows Terminal release from microsoft/terminal...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$ErrorActionPreference = 'Stop'; " ^
-  "try { " ^
-  "  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " ^
-  "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/microsoft/terminal/releases/latest' -Headers @{'User-Agent'='PowerShell'}; " ^
-  "  $asset = $rel.assets | Where-Object { $_.name -like 'Microsoft.WindowsTerminal_*_8wekyb3d8bbwe.msixbundle' } | Select-Object -First 1; " ^
-  "  if (!$asset) { throw 'Could not locate versioned msixbundle asset in latest release.' }; " ^
-  "  Write-Host ('[*] Downloading stable bundle: ' + $asset.name + ' (' + [math]::Round($asset.size/1MB,2) + ' MB)...'); " ^
-  "  Invoke-WebRequest -Uri $asset.browser_download_url -OutFile '!TMP_WT!\\WindowsTerminal.msixbundle' -UseBasicParsing; " ^
-  "  Write-Host '[*] Verifying Authenticode signature...'; " ^
-  "  $sig = Get-AuthenticodeSignature -FilePath '!TMP_WT!\\WindowsTerminal.msixbundle'; " ^
-  "  if ($sig.Status -ne 'Valid') { throw ('Authenticode signature status is: ' + $sig.Status) }; " ^
-  "  if ($sig.SignerCertificate.Subject -notmatch 'Microsoft') { throw ('Unexpected signer certificate: ' + $sig.SignerCertificate.Subject) }; " ^
-  "  Write-Host ('[OK] Authenticode signature verified (' + $sig.SignerCertificate.Subject + ')'); " ^
-  "  Write-Host '[*] Installing package via Add-AppxPackage...'; " ^
-  "  Add-AppxPackage -Path '!TMP_WT!\\WindowsTerminal.msixbundle' -ErrorAction Stop; " ^
-  "  Write-Host '[OK] Add-AppxPackage completed successfully.'; " ^
-  "  exit 0; " ^
-  "} catch { " ^
-  "  Write-Host ('[ERR] ' + $_.Exception.Message); " ^
-  "  exit 1; " ^
-  "}"
-
-:VERIFY_WT
-rd /s /q "!TMP_WT!" 2>nul
-
-echo.
-echo [*] Verifying Windows Terminal installation...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "try { " ^
-  "  $pkg = Get-AppxPackage Microsoft.WindowsTerminal -ErrorAction SilentlyContinue; " ^
-  "  if ($pkg) { " ^
-  "    Write-Host ('[OK] Windows Terminal verified: ' + $pkg.PackageFullName); " ^
-  "    where.exe wt.exe >$null 2>&1; " ^
-  "    if ($LASTEXITCODE -eq 0) { " ^
-  "      Write-Host '[OK] Execution alias wt.exe is available in PATH.'; " ^
-  "    } else { " ^
-  "      Write-Host '[INFO] Execution alias wt.exe will be available upon terminal restart.'; " ^
-  "    }; " ^
-  "    exit 0; " ^
-  "  } else { " ^
-  "    Write-Host '[ERR] Windows Terminal package not found after installation.'; " ^
-  "    exit 1; " ^
-  "  } " ^
-  "} catch { " ^
-  "  Write-Host ('[ERR] ' + $_.Exception.Message); " ^
-  "  exit 1; " ^
-  "}"
-
-if !errorlevel! equ 0 (
-    echo [OK] Windows Terminal is ready to use!
-) else (
-    echo [ERR] Windows Terminal installation failed.
-)
-
-echo.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
+set "RC=%ERRORLEVEL%"
+rmdir /s /q "%GUID_DIR%" 2>nul
 pause
-exit /b !errorlevel!
+exit /b %RC%
 `);
   }
-
   generateInstallPwshScript() {
     return this.toCrlf(`@echo off
-setlocal enabledelayedexpansion
-title Modern PowerShell 7 (pwsh.exe) Installer & Upgrader
-cd /d "%~dp0"
-
-echo ====================================================================
-echo   [WIN] Modern PowerShell 7 (pwsh.exe) Automated Engine
-echo ====================================================================
-echo.
-
-:: 1. Architecture Detection (Native OS Architecture)
-for /f "delims=" %%a in ('powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "if ([System.Environment]::Is64BitOperatingSystem) { if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'x64' } } else { 'x86' }"') do set ARCH=%%a
-echo [INFO] Detected Architecture: %ARCH%
-
-:: 2. Version Inspection & Upgrade Check
-where pwsh.exe >nul 2>nul
-if !errorlevel! equ 0 (
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-      "try { " ^
-      "  $v = pwsh.exe -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'; " ^
-      "  Write-Host ('[OK] Detected existing PowerShell 7: v' + $v); " ^
-      "} catch {}"
-    echo [*] Checking for updates via winget...
-    where winget.exe >nul 2>nul
-    if !errorlevel! equ 0 (
-        winget upgrade --id Microsoft.PowerShell -e --silent --accept-source-agreements --accept-package-agreements
-        if !errorlevel! equ 0 (
-            echo [OK] PowerShell 7 updated or already on latest release!
-        ) else (
-            echo [INFO] Winget upgrade check completed.
-        )
-        echo.
-        pause
-        exit /b 0
-    )
+setlocal EnableExtensions
+title Install PowerShell 7 (Official Verified ZIP)
+set "GUID_DIR=%TEMP%\pr_pwsh_%RANDOM%_%RANDOM%"
+mkdir "%GUID_DIR%" 2>nul
+set "PS1=%GUID_DIR%\install_pwsh.ps1"
+> "%PS1%" (
+  echo $ErrorActionPreference = "Stop"
+  echo $logDir = Join-Path $env:LOCALAPPDATA "ProgrammingRelated\Installer\Logs"
+  echo New-Item -ItemType Directory -Path $logDir -Force ^| Out-Null
+  echo $logFile = Join-Path $logDir ("install_pwsh_" + (Get-Date -Format "yyyyMMdd_HHmmss"^) + ".log"^)
+  echo function Log($m^) { $line = "[$(Get-Date -Format o^)] $m"; Write-Host $m; Add-Content -LiteralPath $logFile -Value $line }
+  echo $os = Get-CimInstance Win32_OperatingSystem
+  echo $archRaw = if ($env:PROCESSOR_ARCHITEW6432^) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  echo $arch = switch ($archRaw.ToUpperInvariant(^)^) { "AMD64" { "x64" } "ARM64" { "arm64" } "X86" { "x86" } default { "" } }
+  echo if (-not $arch^) { Log "[!] UNSUPPORTED_ARCHITECTURE: $archRaw"; exit 3 }
+  echo Log "OS: $($os.Caption^) Build $($os.BuildNumber^) Arch $arch"
+  echo [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  echo try {
+  echo   $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/PowerShell/PowerShell/releases/latest" -Headers @{ "User-Agent" = "ProgrammingRelated-Installer" } -TimeoutSec 20
+  echo   if ($rel.draft -or $rel.prerelease^) { Log "[!] Latest release is not stable."; exit 4 }
+  echo   $ver = $rel.tag_name.TrimStart("v"^)
+  echo   $zipAsset = $rel.assets ^| Where-Object { $_.name -eq "PowerShell-$ver-win-$arch.zip" } ^| Select-Object -First 1
+  echo   $hashAsset = $rel.assets ^| Where-Object { $_.name -eq "hashes.sha256" } ^| Select-Object -First 1
+  echo   if (-not $zipAsset -or -not $hashAsset^) { Log "[!] Required ZIP or hashes.sha256 asset missing."; exit 4 }
+  echo   $hashFile = Join-Path $PSScriptRoot "hashes.sha256"
+  echo   Invoke-WebRequest -Uri $hashAsset.browser_download_url -OutFile $hashFile -UseBasicParsing -TimeoutSec 30
+  echo   $matches = @(Get-Content -LiteralPath $hashFile ^| Where-Object { $_ -match ("^([0-9a-fA-F]{64})\s+\*?" + [regex]::Escape($zipAsset.name^) + "$") }^)
+  echo   if ($matches.Count -ne 1^) { Log "[!] INTEGRITY_FAILURE: Expected 1 hash entry for $($zipAsset.name^), found $($matches.Count^)."; exit 5 }
+  echo   $expectedHash = ($matches[0] -split "\s+"^)[0].ToUpperInvariant(^)
+  echo   $partZip = Join-Path $PSScriptRoot ($zipAsset.name + ".part"^)
+  echo   $finalZip = Join-Path $PSScriptRoot $zipAsset.name
+  echo   Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $partZip -UseBasicParsing -TimeoutSec 120
+  echo   Move-Item -LiteralPath $partZip -Destination $finalZip -Force
+  echo   $actualHash = (Get-FileHash -LiteralPath $finalZip -Algorithm SHA256^).Hash.ToUpperInvariant(^)
+  echo   if ($actualHash -ne $expectedHash^) { Log "[!] INTEGRITY_FAILURE: SHA-256 mismatch."; exit 5 }
+  echo   $installDir = Join-Path $env:LOCALAPPDATA ("Programs\PowerShell\$ver"^)
+  echo   $stageDir = $installDir + ".staging." + [guid]::NewGuid(^).ToString("N"^)
+  echo   Expand-Archive -LiteralPath $finalZip -DestinationPath $stageDir -Force
+  echo   if (Test-Path -LiteralPath $installDir^) { Remove-Item -LiteralPath $installDir -Recurse -Force }
+  echo   Move-Item -LiteralPath $stageDir -Destination $installDir -Force
+  echo   $pwshExe = Join-Path $installDir "pwsh.exe"
+  echo   $outVer = ^& $pwshExe -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+  echo   if ($LASTEXITCODE -ne 0 -or -not $outVer^) { Log "[!] VERIFICATION_FAILURE: pwsh.exe failed to execute."; exit 7 }
+  echo   $userPath = [Environment]::GetEnvironmentVariable("Path", "User"^)
+  echo   $parts = if ($userPath^) { @($userPath -split ";" ^| Where-Object { $_ -and $_.Trim(^) -ne "" }^) } else { @() }
+  echo   if (-not ($parts ^| Where-Object { $_.TrimEnd("\"^).Equals($installDir.TrimEnd("\"^), [StringComparison]::OrdinalIgnoreCase^) }^)^) {
+  echo     $newPath = (@($parts + $installDir^) -join ";").Trim(";"^)
+  echo     [Environment]::SetEnvironmentVariable("Path", $newPath, "User"^)
+  echo   }
+  echo   Log "SUCCESS_NEW_INSTALL: PowerShell $outVer at $installDir"
+  echo   exit 0
+  echo } catch {
+  echo   Log "[!] INSTALLATION_FAILURE: $($_.Exception.Message^)"; exit 1
+  echo }
 )
-
-:: 3. Multi-Tier Deployment
-for /f "delims=" %%g in ('powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command "[System.Guid]::NewGuid().ToString()"') do set UNIQUE_ID=%%g
-set TMP_PWSH=%TEMP%\\ProgrammingRelated\\Installer\\pwsh_!UNIQUE_ID!
-mkdir "!TMP_PWSH!" 2>nul
-
-echo [*] Tier 1: Attempting installation via winget...
-where winget.exe >nul 2>nul
-if !errorlevel! equ 0 (
-    winget install --id Microsoft.PowerShell -e --silent --accept-source-agreements --accept-package-agreements
-    if !errorlevel! equ 0 (
-        where pwsh.exe >nul 2>nul
-        if !errorlevel! equ 0 goto :VERIFY_PWSH
-    )
-    echo [WARN] Winget installation returned non-zero code. Trying Tier 2 (MSI)...
-) else (
-    echo [INFO] winget not detected. Proceeding to Tier 2 (MSI)...
-)
-
-echo.
-echo [*] Tier 2: Resolving official PowerShell 7 release and SHA-256 hashes...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$ErrorActionPreference = 'Stop'; " ^
-  "try { " ^
-  "  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " ^
-  "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/PowerShell/PowerShell/releases/latest' -Headers @{'User-Agent'='PowerShell'}; " ^
-  "  $tag = $rel.tag_name; " ^
-  "  Write-Host ('[INFO] Latest Stable Release: ' + $tag); " ^
-  "  $msiAsset = $rel.assets | Where-Object { $_.name -like ('*' + $tag.TrimStart('v') + '-win-%ARCH%.msi') } | Select-Object -First 1; " ^
-  "  if (!$msiAsset) { $msiAsset = $rel.assets | Where-Object { $_.name -like '*win-%ARCH%.msi' } | Select-Object -First 1 }; " ^
-  "  $hashAsset = $rel.assets | Where-Object { $_.name -eq 'hashes.sha256' } | Select-Object -First 1; " ^
-  "  if (!$msiAsset -or !$hashAsset) { throw 'Could not locate MSI or hashes.sha256 asset.' }; " ^
-  "  Write-Host ('[*] Downloading ' + $msiAsset.name + '...'); " ^
-  "  Invoke-WebRequest -Uri $msiAsset.browser_download_url -OutFile '!TMP_PWSH!\\pwsh.msi' -UseBasicParsing; " ^
-  "  Invoke-WebRequest -Uri $hashAsset.browser_download_url -OutFile '!TMP_PWSH!\\hashes.sha256' -UseBasicParsing; " ^
-  "  Write-Host '[*] Verifying SHA-256 hash against official manifest...'; " ^
-  "  $expectedHash = $null; " ^
-  "  $hashLines = Get-Content '!TMP_PWSH!\\hashes.sha256'; " ^
-  "  foreach ($line in $hashLines) { " ^
-  "    if ($line -match $msiAsset.name) { " ^
-  "      $expectedHash = ($line.Trim() -split '\\s+')[0]; " ^
-  "      break; " ^
-  "    } " ^
-  "  }; " ^
-  "  if (!$expectedHash) { throw 'Could not find checksum in hashes.sha256 for ' + $msiAsset.name }; " ^
-  "  $actualHash = (Get-FileHash -Path '!TMP_PWSH!\\pwsh.msi' -Algorithm SHA256).Hash; " ^
-  "  if ($actualHash.ToLower() -ne $expectedHash.ToLower()) { " ^
-  "    throw ('SHA-256 mismatch! Expected: ' + $expectedHash + ', Actual: ' + $actualHash); " ^
-  "  }; " ^
-  "  Write-Host ('[OK] SHA-256 Verified: ' + $actualHash); " ^
-  "  Write-Host '[*] Verifying Authenticode signature...'; " ^
-  "  $sig = Get-AuthenticodeSignature -FilePath '!TMP_PWSH!\\pwsh.msi'; " ^
-  "  if ($sig.Status -ne 'Valid') { throw ('Invalid Authenticode signature: ' + $sig.Status) }; " ^
-  "  if ($sig.SignerCertificate.Subject -notmatch 'Microsoft') { throw ('Unexpected publisher: ' + $sig.SignerCertificate.Subject) }; " ^
-  "  Write-Host ('[OK] Authenticode signature verified (' + $sig.SignerCertificate.Subject + ')'); " ^
-  "  exit 0; " ^
-  "} catch { " ^
-  "  Write-Host ('[WARN] MSI resolution/verification failed: ' + $_.Exception.Message); " ^
-  "  exit 1; " ^
-  "}"
-
-if !errorlevel! equ 0 (
-    echo [*] Installing PowerShell 7 silently with Explorer context menus...
-    net session >nul 2>&1
-    if !errorlevel! neq 0 (
-        echo [INFO] Requesting Administrator elevation for MSI installation...
-        powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process msiexec.exe -ArgumentList '/i \"!TMP_PWSH!\\pwsh.msi\" /qn /norestart ADD_EXPLORER_CONTEXT_MENU_OPENPOWERSHELL=1 REGISTER_MANIFEST=1' -Verb RunAs -Wait"
-    ) else (
-        msiexec.exe /i "!TMP_PWSH!\\pwsh.msi" /qn /norestart ADD_EXPLORER_CONTEXT_MENU_OPENPOWERSHELL=1 REGISTER_MANIFEST=1
-    )
-    if !errorlevel! equ 0 goto :VERIFY_PWSH
-    if !errorlevel! equ 3010 goto :VERIFY_PWSH
-    echo [WARN] MSI installation returned code !errorlevel!. Proceeding to Tier 3 (Portable ZIP)...
-)
-
-echo.
-echo [*] Tier 3: Portable ZIP fallback extraction...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "$ErrorActionPreference = 'Stop'; " ^
-  "try { " ^
-  "  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; " ^
-  "  $targetDir = Join-Path $env:LOCALAPPDATA 'Programs\\PowerShell\\7'; " ^
-  "  if (!(Test-Path $targetDir)) { New-Item -ItemType Directory -Path $targetDir -Force | Out-Null }; " ^
-  "  $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/PowerShell/PowerShell/releases/latest' -Headers @{'User-Agent'='PowerShell'}; " ^
-  "  $zipAsset = $rel.assets | Where-Object { $_.name -like '*win-%ARCH%.zip' } | Select-Object -First 1; " ^
-  "  if (!$zipAsset) { throw 'Could not locate ZIP asset.' }; " ^
-  "  $zipPath = '!TMP_PWSH!\\pwsh.zip'; " ^
-  "  Write-Host ('[*] Downloading Portable ZIP: ' + $zipAsset.name + '...'); " ^
-  "  Invoke-WebRequest -Uri $zipAsset.browser_download_url -OutFile $zipPath -UseBasicParsing; " ^
-  "  $hashAsset = $rel.assets | Where-Object { $_.name -eq 'hashes.sha256' } | Select-Object -First 1; " ^
-  "  if ($hashAsset) { " ^
-  "    Invoke-WebRequest -Uri $hashAsset.browser_download_url -OutFile '!TMP_PWSH!\\hashes_zip.sha256' -UseBasicParsing; " ^
-  "    $lines = Get-Content '!TMP_PWSH!\\hashes_zip.sha256'; " ^
-  "    $expHash = $null; " ^
-  "    foreach ($l in $lines) { if ($l -match $zipAsset.name) { $expHash = ($l.Trim() -split '\\s+')[0]; break } }; " ^
-  "    if ($expHash) { " ^
-  "      $actHash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash; " ^
-  "      if ($actHash.ToLower() -ne $expHash.ToLower()) { throw 'ZIP SHA-256 verification failed.' }; " ^
-  "      Write-Host ('[OK] ZIP SHA-256 Verified: ' + $actHash); " ^
-  "    } " ^
-  "  }; " ^
-  "  Write-Host ('[*] Extracting archive to ' + $targetDir + '...'); " ^
-  "  Expand-Archive -Path $zipPath -DestinationPath $targetDir -Force; " ^
-  "  $pwshExe = Join-Path $targetDir 'pwsh.exe'; " ^
-  "  if (!(Test-Path $pwshExe)) { throw 'pwsh.exe not found after extraction.' }; " ^
-  "  Write-Host '[*] Registering User PATH environment variable...'; " ^
-  "  $userPath = [Environment]::GetEnvironmentVariable('Path', [EnvironmentVariableTarget]::User); " ^
-  "  if ($userPath -notlike ('*' + $targetDir + '*')) { " ^
-  "    [Environment]::SetEnvironmentVariable('Path', $userPath.TrimEnd(';') + ';' + $targetDir, [EnvironmentVariableTarget]::User); " ^
-  "  }; " ^
-  "  $env:Path = $targetDir + ';' + $env:Path; " ^
-  "  Write-Host '[OK] Portable PowerShell 7 configured successfully.'; " ^
-  "  exit 0; " ^
-  "} catch { " ^
-  "  Write-Host ('[ERR] Portable ZIP installation failed: ' + $_.Exception.Message); " ^
-  "  exit 1; " ^
-  "}"
-
-:VERIFY_PWSH
-rd /s /q "!TMP_PWSH!" 2>nul
-
-echo.
-echo [*] Verifying PowerShell 7 installation...
-powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -Command ^
-  "try { " ^
-  "  $targetDir = Join-Path $env:LOCALAPPDATA 'Programs\\PowerShell\\7'; " ^
-  "  if (Test-Path (Join-Path $targetDir 'pwsh.exe')) { $env:Path = $targetDir + ';' + $env:Path }; " ^
-  "  where.exe pwsh.exe >$null 2>&1; " ^
-  "  if ($LASTEXITCODE -eq 0) { " ^
-  "    $v = pwsh.exe -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'; " ^
-  "    $arch = pwsh.exe -NoLogo -NoProfile -Command '$PSVersionTable.Platform + " " + [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture'; " ^
-  "    Write-Host ('[OK] PowerShell 7 verified: v' + $v + ' (' + $arch + ')'); " ^
-  "    Write-Host ('[OK] Executable: ' + (where.exe pwsh.exe | Select-Object -First 1)); " ^
-  "    exit 0; " ^
-  "  } else { " ^
-  "    Write-Host '[WARN] pwsh.exe installed but not yet discoverable in current PATH. A restart may be needed.'; " ^
-  "    exit 0; " ^
-  "  } " ^
-  "} catch { " ^
-  "  Write-Host ('[ERR] Verification error: ' + $_.Exception.Message); " ^
-  "  exit 1; " ^
-  "}"
-
-if !errorlevel! equ 0 (
-    echo [OK] PowerShell 7 installation completed successfully!
-) else (
-    echo [ERR] Verification failed.
-)
-
-echo.
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
+set "RC=%ERRORLEVEL%"
+rmdir /s /q "%GUID_DIR%" 2>nul
 pause
-exit /b !errorlevel!
+exit /b %RC%
 `);
   }
-
-  /**
-   * Initiates public Windows launcher ZIP package download from Google Drive
-   * Uses a temporary target="_blank" anchor without cross-origin fetch/Blob conversion
-   */
   triggerWindowsLauncherZipDownload() {
     try {
       const a = document.createElement("a");

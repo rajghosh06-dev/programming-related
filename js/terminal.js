@@ -2906,9 +2906,44 @@ set "HOST_PS1=%GUID_DIR%\\launch_host.ps1"
     echo         Set-Content -LiteralPath $jsFile -Value $jsCode -Encoding UTF8
     echo         $srvProc = Start-Process -FilePath $node.Source -ArgumentList @($jsFile, $WebRoot, $port^) -PassThru -WindowStyle Hidden
     echo     } else {
-    echo         Write-Host "[!] No supported runtime (python, php, or node) found in PATH." -ForegroundColor Red
-    echo         Write-Host "[i] Install Python 3, PHP, or Node.js to run the local server."
-    echo         exit 1
+    echo         Write-Host "[*] No Python/PHP/Node found; starting hardened PowerShell HttpListener on $url"
+    echo         $psSrv = Join-Path $PSScriptRoot 'srv_ps.ps1'
+    echo         $psSrvCode = @'
+    echo param([string]$Root, [int]$Port^)
+    echo $RootFull = [System.IO.Path]::GetFullPath($Root^).TrimEnd('\\'^)
+    echo $mime = @{ '.html'='text/html';'.css'='text/css';'.js'='application/javascript';'.json'='application/json';'.md'='text/markdown';'.png'='image/png';'.svg'='image/svg+xml';'.ico'='image/x-icon';'.txt'='text/plain' }
+    echo $listener = New-Object System.Net.HttpListener
+    echo $listener.Prefixes.Add("http://127.0.0.1:$Port/"^)
+    echo $listener.Start(^)
+    echo try {
+    echo   while ($listener.IsListening^) {
+    echo     $ctx = $listener.GetContext(^)
+    echo     $req = $ctx.Request; $res = $ctx.Response
+    echo     try {
+    echo       if ($req.HttpMethod -ne 'GET' -and $req.HttpMethod -ne 'HEAD'^) { $res.StatusCode = 405; continue }
+    echo       $h = ($req.Headers['Host'] -split ':'^)[0]
+    echo       if ($h -and $h -ne '127.0.0.1' -and $h -ne 'localhost'^) { $res.StatusCode = 403; continue }
+    echo       $raw = [Uri]::UnescapeDataString(($req.RawUrl -split '\\?'^)[0]^)
+    echo       if ($raw -match '(\\.\\.|\\\\|:)'^) { $res.StatusCode = 403; continue }
+    echo       if ($raw -eq '/'^) { $raw = '/index.html' }
+    echo       $rel = $raw.TrimStart('/'^).Replace('/','\\'^)
+    echo       $full = [System.IO.Path]::GetFullPath((Join-Path $RootFull $rel^)^)
+    echo       if (-not ($full.Equals($RootFull, [StringComparison]::OrdinalIgnoreCase^) -or $full.StartsWith($RootFull + '\\', [StringComparison]::OrdinalIgnoreCase^)^)^) { $res.StatusCode = 403; continue }
+    echo       if (-not (Test-Path -LiteralPath $full -PathType Leaf^)^) { $res.StatusCode = 404; continue }
+    echo       $item = Get-Item -LiteralPath $full -Force
+    echo       if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint^) { $res.StatusCode = 403; continue }
+    echo       $ext = [System.IO.Path]::GetExtension($full^).ToLowerInvariant(^)
+    echo       $res.ContentType = if ($mime.ContainsKey($ext^)^) { $mime[$ext] } else { 'application/octet-stream' }
+    echo       $bytes = [System.IO.File]::ReadAllBytes($full^)
+    echo       $res.ContentLength64 = $bytes.Length
+    echo       if ($req.HttpMethod -ne 'HEAD'^) { $res.OutputStream.Write($bytes, 0, $bytes.Length^) }
+    echo     } catch { $res.StatusCode = 500 } finally { $res.Close(^) }
+    echo   }
+    echo } finally { $listener.Stop(^); $listener.Close(^) }
+    echo '@
+    echo         Set-Content -LiteralPath $psSrv -Value $psSrvCode -Encoding UTF8
+    echo         $psBin = (Get-Process -Id $PID^).Path
+    echo         $srvProc = Start-Process -FilePath $psBin -ArgumentList @('-NoLogo','-NoProfile','-ExecutionPolicy','Bypass','-File',$psSrv,$WebRoot,$port^) -PassThru -WindowStyle Hidden
     echo     }
     echo     $ready = $false
     echo     for ($i = 0; $i -lt 40; $i++^) {
@@ -3311,7 +3346,18 @@ set "PS1=%GUID_DIR%\install_winget.ps1"
   echo   Move-Item -LiteralPath $part -Destination $final -Force
   echo   $sig = Get-AuthenticodeSignature -LiteralPath $final
   echo   if ($sig.Status -ne "Valid" -or $sig.SignerCertificate.Subject -notlike "*Microsoft*"^) { Log "[!] SIGNATURE_FAILURE"; exit 5 }
-  echo   Add-AppxPackage -Path $final
+  echo   $depPaths = @()
+  echo   $depAsset = $rel.assets ^| Where-Object { $_.name -eq 'DesktopAppInstaller_Dependencies.zip' } ^| Select-Object -First 1
+  echo   if ($depAsset^) {
+  echo     $depZip = Join-Path $PSScriptRoot $depAsset.name
+  echo     Invoke-WebRequest -Uri $depAsset.browser_download_url -OutFile $depZip -UseBasicParsing -TimeoutSec 120
+  echo     $depDir = Join-Path $PSScriptRoot 'deps'
+  echo     Expand-Archive -LiteralPath $depZip -DestinationPath $depDir -Force
+  echo     $archDir = switch ($arch.ToUpperInvariant(^)^) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } 'X86' { 'x86' } default { 'x64' } }
+  echo     $depPaths = @(Get-ChildItem -Path (Join-Path $depDir $archDir^) -Filter '*.appx' -ErrorAction SilentlyContinue ^| ForEach-Object { $_.FullName }^)
+  echo     foreach ($dp in $depPaths^) { $dsig = Get-AuthenticodeSignature -LiteralPath $dp; if ($dsig.Status -ne 'Valid' -or $dsig.SignerCertificate.Subject -notlike '*Microsoft*'^) { Log '[!] SIGNATURE_FAILURE on dependency'; exit 5 } }
+  echo   }
+  echo   if ($depPaths.Count -gt 0^) { Add-AppxPackage -Path $final -DependencyPath $depPaths } else { Add-AppxPackage -Path $final }
   echo   Start-Sleep -Seconds 2
   echo   if (Test-WingetReady^) { Log "SUCCESS_NEW_INSTALL"; exit 0 }
   echo   Log "[!] VERIFICATION_FAILURE: Package installed but winget --version failed (terminal restart may be required^)."; exit 7

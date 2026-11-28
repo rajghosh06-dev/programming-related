@@ -64,6 +64,7 @@ set "HOST_PS1=%GUID_DIR%\launch_host.ps1"
     echo         $psSrv = Join-Path $PSScriptRoot 'srv_ps.ps1'
     echo         $psSrvCode = @'
     echo param([string]$Root, [int]$Port^)
+    echo Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;using Microsoft.Win32.SafeHandles;public static class PathCheck{[DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]static extern uint GetFinalPathNameByHandleW(SafeFileHandle h,StringBuilder b,uint c,uint f);public static string FinalPath(SafeFileHandle h){var sb=new StringBuilder(1024);uint n=GetFinalPathNameByHandleW(h,sb,1024,0);if(n==0||n^>=1024)return null;string s=sb.ToString();if(s.StartsWith("\\\\?\\UNC\\"))return "\\\\"+s.Substring(8);if(s.StartsWith("\\\\?\\"))return s.Substring(4);return s;}}'
     echo $RootFull = [System.IO.Path]::GetFullPath($Root^).TrimEnd('\'^)
     echo $mime = @{ '.html'='text/html';'.css'='text/css';'.js'='application/javascript';'.json'='application/json';'.md'='text/markdown';'.png'='image/png';'.svg'='image/svg+xml';'.ico'='image/x-icon';'.txt'='text/plain' }
     echo $listener = New-Object System.Net.HttpListener
@@ -96,6 +97,8 @@ set "HOST_PS1=%GUID_DIR%\launch_host.ps1"
     echo       $res.ContentType = if ($mime.ContainsKey($ext^)^) { $mime[$ext] } else { 'application/octet-stream' }
     echo       $fs = [System.IO.File]::Open($full, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::Read^)
     echo       try {
+    echo         $fp = [PathCheck]::FinalPath($fs.SafeFileHandle^)
+    echo         if (-not $fp -or -not ($fp.Equals($RootFull, [StringComparison]::OrdinalIgnoreCase^) -or $fp.StartsWith($RootFull + '\', [StringComparison]::OrdinalIgnoreCase^)^)^) { $res.StatusCode = 403; continue }
     echo         $res.ContentLength64 = $fs.Length
     echo         if ($req.HttpMethod -ne 'HEAD'^) { $fs.CopyTo($res.OutputStream^) }
     echo       } finally { $fs.Dispose(^) }

@@ -8,12 +8,10 @@
 
 *Comprehensive coursework spanning foundational problem-solving through advanced algorithms and systems programming*
 
-[![Windows Terminal Explorer](https://img.shields.io/badge/Web%20Explorer-Windows%20Terminal-0C0C0C?style=flat&logo=powershell&logoColor=3884FF)](https://rajghosh06-dev.github.io/Programming-Related/)
-
-<img src="https://img.shields.io/badge/Years-2024--2026-00DDFF?style=flat" alt="Years" />
-<img src="https://img.shields.io/badge/Projects-7-39FF14?style=flat" alt="Projects" />
-<img src="https://img.shields.io/badge/Languages-12+-FF00FF?style=flat" alt="Languages" />
-<img src="https://img.shields.io/github/last-commit/rajghosh06-dev/programming-related/main?label=Updated&style=flat&color=00FF88" alt="Last Update" />
+<img src="https://img.shields.io/badge/Years-2024--2026-00DDFF?style=for-the-badge" alt="Years" />
+<img src="https://img.shields.io/badge/Projects-7-39FF14?style=for-the-badge" alt="Projects" />
+<img src="https://img.shields.io/badge/Languages-12+-FF00FF?style=for-the-badge" alt="Languages" />
+<img src="https://img.shields.io/github/last-commit/rajghosh06-dev/programming-related/main?label=Updated&style=for-the-badge&color=00FF88" alt="Last Update" />
 
 </div>
 
@@ -64,18 +62,18 @@ This portfolio demonstrates disciplined coding practices, algorithm implementati
 
 | Language | Files | Lines | Share |
 | --- | ---: | ---: | --- |
-| **C** | 280 | 17,264 | `███░░░░░░░` 33.3% |
-| **Java** | 211 | 10,042 | `███░░░░░░░` 25.1% |
-| **HTML** | 121 | 3,448 | `█░░░░░░░░░` 14.4% |
+| **C** | 280 | 17,264 | `███░░░░░░░` 33.1% |
+| **Java** | 212 | 10,067 | `███░░░░░░░` 25.1% |
+| **HTML** | 121 | 3,448 | `█░░░░░░░░░` 14.3% |
 | **XML** | 54 | 1,432 | `█░░░░░░░░░` 6.4% |
 | **C++** | 47 | 918 | `█░░░░░░░░░` 5.6% |
 | **JSON** | 37 | 16,140 | `░░░░░░░░░░` 4.4% |
-| **Python** | 25 | 1,542 | `░░░░░░░░░░` 3.0% |
-| **R** | 20 | 683 | `░░░░░░░░░░` 2.4% |
+| **Python** | 27 | 2,157 | `░░░░░░░░░░` 3.2% |
+| **R** | 20 | 698 | `░░░░░░░░░░` 2.4% |
 | **Assembly** | 14 | 430 | `░░░░░░░░░░` 1.7% |
-| **Markdown** | 8 | 644 | `░░░░░░░░░░` 1.0% |
+| **Markdown** | 9 | 652 | `░░░░░░░░░░` 1.1% |
 
-**Scan Summary:** 1,646 total files • 842 language files
+**Scan Summary:** 1,664 total files • 846 language files
 
 
 ---
@@ -136,11 +134,11 @@ This portfolio demonstrates disciplined coding practices, algorithm implementati
 
 | Commit | Message | Author | Date |
 | --- | --- | --- | --- |
-| [`d9c5e2c`](https://github.com/rajghosh06-dev/programming-related/commit/d9c5e2cb23cdb06bb4f41b52855db7b9cfadee27) | feat: add CN lab coursework and track 2nd-year Java OOP compil | Rishit Ghosh | Oct 31, 2026 |
-| [`a268ceb`](https://github.com/rajghosh06-dev/programming-related/commit/a268ceb32a47b24f5f21e691b8632e63646e37d4) | chore(3rd-year): clear error output from AI Week-12 TSP notebo | Rishit Ghosh | Oct 30, 2026 |
-| [`eff1973`](https://github.com/rajghosh06-dev/programming-related/commit/eff19730612431580af74b38aebe7e8ff058b516) | fix(3rd-year): correct SML Week-9 filename date and update Wee | Rishit Ghosh | Oct 27, 2026 |
-| [`e1c9aef`](https://github.com/rajghosh06-dev/programming-related/commit/e1c9aeffb72368f742f6199d0f7d47bdd679b739) | feat(3rd-year): add AI Week-05 8-puzzle program and update Wee | Rishit Ghosh | Oct 24, 2026 |
-| [`1f5b5e2`](https://github.com/rajghosh06-dev/programming-related/commit/1f5b5e276bfd2fe182ad4fae522087e5c10923ea) | feat(3rd-year): add AI Week-11, CN Week-10 &amp; 12, and SML addit | Rishit Ghosh | Oct 15, 2026 |
+| [`98811e4`](https://github.com/rajghosh06-dev/programming-related/commit/98811e4e1518278482b8a2b7a90c2e82c497c2ba) | fix: harden monthly README synchronization workflow | Rishit Ghosh | Dec 01, 2026 |
+| [`5135c3b`](https://github.com/rajghosh06-dev/programming-related/commit/5135c3b7248bf6cdba914db4a58797c04a2fd0fa) | chore(3rd-year): update CN Week-12 RSA test notes and track co | Rishit Ghosh | Nov 10, 2026 |
+| [`14886b0`](https://github.com/rajghosh06-dev/programming-related/commit/14886b0ef1fa98a6cde0951d6198ebc269bac1fb) | refactor(cn): reorganize CN lab directory structure and update | Rishit Ghosh | Nov 10, 2026 |
+| [`7273714`](https://github.com/rajghosh06-dev/programming-related/commit/72737149c94a298ca128f45758cda6d0912cf203) | Modify Packet Tracer resource links | RISHIT GHOSH | Nov 10, 2026 |
+| [`842e4c1`](https://github.com/rajghosh06-dev/programming-related/commit/842e4c1e7afe1b01c5230b37d1354212783aa1d8) | refactor(coursework): standardize CN and SML directory taxonom | Rishit Ghosh | Nov 08, 2026 |
 
 ---
 
@@ -191,7 +189,7 @@ Each subject stream follows disciplined software engineering practices with clea
 | **GitHub** | [@rajghosh06-dev](https://github.com/rajghosh06-dev) |
 | **Organization** | [Code-Crew-Nexus](https://github.com/Code-Crew-Nexus) |
 | **Institution** | B.Tech CSE (AI & ML) @ GCET, Hyderabad |
-| **Last Updated** | `2026-11-01 05:39:29 UTC` |
+| **Last Updated** | `2026-12-01 19:45:41 UTC` |
 
 ---
 

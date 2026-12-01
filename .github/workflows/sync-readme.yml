@@ -5,7 +5,7 @@ on:
   schedule:
     # GitHub Actions cron uses UTC. 18:29 UTC = 23:59 IST.
     # Runs on the 1st of every month
-    - cron: "00 00 1 * *"
+    - cron: "29 18 1 * *"
 
 concurrency:
   group: sync-readme-${{ github.ref }}
@@ -20,40 +20,22 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
 
       - name: Decide whether this run should execute
         id: run_check
         shell: bash
-        run: |
-          if [ "${{ github.event_name }}" != "schedule" ]; then
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "reason=manual-dispatch" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          if [ "${{ github.event.schedule }}" = "29 18 1 * *" ]; then
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "reason=monthly-run" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # Optional fallback: checks if there were commits in the last month
-          commit_count=$(git rev-list --count --since="1 month ago" "origin/${{ github.ref_name }}")
-          if [ "$commit_count" -gt 0 ]; then
-            echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "reason=monthly-run-with-commits" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "reason=monthly-run-no-commits" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_SCHEDULE: ${{ github.event.schedule }}
+        run: python .github/readme-automation/decide_sync_run.py >> "$GITHUB_OUTPUT"
 
       - name: Log run decision
         run: |
@@ -74,7 +56,7 @@ jobs:
 
       - name: Commit updated README if needed
         if: steps.run_check.outputs.should_run == 'true'
-        uses: stefanzweifel/git-auto-commit-action@v5
+        uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7.2.1
         with:
           commit_message: "chore: sync README automation"
           file_pattern: |
